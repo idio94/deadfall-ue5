@@ -1261,23 +1261,23 @@ namespace DeadfallSynth
 		{
 			// 2.6 s rolling storm thunder: initial sharp crack + layered low-pass rumbles + sub-bass swell.
 			Out = NewBuffer(2.60f);
-			FRng Rng(90127u);
+			FRng ThunderRng(90127u);
 
 			// Sharp atmospheric crack at onset.
-			FBuffer Crack = MakeNoise(0.28f, Rng);
+			FBuffer Crack = MakeNoise(0.28f, ThunderRng);
 			Bandpass(Crack, 620.f, 0.9f);
 			Shape(Crack, 0.008f, 0.22f);
 			Mix(Out, Crack, 0.00f, 0.42f);
 
 			// Primary deep rumble body.
-			FBuffer RumbleA = MakeNoise(2.40f, Rng);
+			FBuffer RumbleA = MakeNoise(2.40f, ThunderRng);
 			Lowpass(RumbleA, 125.f, 0.7f);
 			Lowpass(RumbleA, 165.f, 0.6f);
 			Shape(RumbleA, 0.14f, 1.85f);
 			Mix(Out, RumbleA, 0.03f, 0.95f);
 
 			// Secondary rolling crest echoing off the downtown concrete.
-			FBuffer RumbleB = MakeNoise(1.75f, Rng);
+			FBuffer RumbleB = MakeNoise(1.75f, ThunderRng);
 			Lowpass(RumbleB, 92.f, 0.8f);
 			Shape(RumbleB, 0.35f, 1.25f);
 			Mix(Out, RumbleB, 0.68f, 0.68f);
