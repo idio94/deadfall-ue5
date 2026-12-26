@@ -1388,25 +1388,25 @@ void ADeadfallCharacter::RefreshWeaponMesh()
 
 	const FDeadfallWeaponConfig& Cfg = GetCurrentWeaponConfig();
 
-	UStaticMesh* Mesh = nullptr;
+	UStaticMesh* LoadedMesh = nullptr;
 	if (const TObjectPtr<UStaticMesh>* Cached = WeaponMeshCache.Find(CurrentWeaponId))
 	{
-		Mesh = Cached->Get();
+		LoadedMesh = Cached->Get();
 	}
 	else
 	{
-		Mesh = DeadfallAssets::LoadStaticMesh(Cfg.AssetPath, DeadfallConfig::WeaponAssetFolder, Cfg.AssetHint, TEXT("/Engine/BasicShapes/Cube.Cube"));
-		WeaponMeshCache.Add(CurrentWeaponId, Mesh);
+		LoadedMesh = DeadfallAssets::LoadStaticMesh(Cfg.AssetPath, DeadfallConfig::WeaponAssetFolder, Cfg.AssetHint, TEXT("/Engine/BasicShapes/Cube.Cube"));
+		WeaponMeshCache.Add(CurrentWeaponId, LoadedMesh);
 
-		if (!Mesh)
+		if (!LoadedMesh)
 		{
 			UE_LOG(LogDeadfall, Warning, TEXT("ADeadfallCharacter: no first-person mesh for %s"), *Cfg.Name.ToString());
 		}
 	}
 
-	WeaponMesh->SetStaticMesh(Mesh);
+	WeaponMesh->SetStaticMesh(LoadedMesh);
 
-	if (IsEnginePlaceholder(Mesh))
+	if (IsEnginePlaceholder(LoadedMesh))
 	{
 		// Engine cubes are 100 cm and centred: shape one into a gun-sized box that starts at the pivot.
 		const float LengthCm = GetPlaceholderLengthCm(CurrentWeaponId);

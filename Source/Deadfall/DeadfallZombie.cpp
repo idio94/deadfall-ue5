@@ -68,7 +68,7 @@ namespace DeadfallZombiePrivate
 	};
 
 	/** Indexed by EDeadfallZombieType. The Alpha is a Brute scaled by BossScale. */
-	const FArchetype& GetArchetype(EDeadfallZombieType Type)
+	const FArchetype& GetZombieArchetype(EDeadfallZombieType Type)
 	{
 		static const FArchetype Table[] =
 		{
@@ -242,7 +242,7 @@ namespace DeadfallZombiePrivate
 		{
 			Names.Add(TEXT("Alpha"));
 		}
-		Names.Add(GetArchetype(Type).AssetName);
+		Names.Add(GetZombieArchetype(Type).AssetName);
 
 		for (const FString& ShortName : Names)
 		{
@@ -334,7 +334,7 @@ ADeadfallZombie::ADeadfallZombie()
 	bUseControllerRotationYaw = false;
 	bUseControllerRotationRoll = false;
 
-	const FArchetype& Walker = GetArchetype(EDeadfallZombieType::Walker);
+	const FArchetype& Walker = GetZombieArchetype(EDeadfallZombieType::Walker);
 
 	UCapsuleComponent* Capsule = GetCapsuleComponent();
 	Capsule->InitCapsuleSize(Walker.CapsuleRadius, Walker.CapsuleHalfHeight);
@@ -413,7 +413,7 @@ void ADeadfallZombie::InitZombie(EDeadfallZombieType InType, int32 WaveNumber)
 
 	ZombieType = InType < EDeadfallZombieType::Count ? InType : EDeadfallZombieType::Walker;
 
-	const FArchetype& Arch = GetArchetype(ZombieType);
+	const FArchetype& Arch = GetZombieArchetype(ZombieType);
 	const int32 Wave = FMath::Max(WaveNumber, 1);
 
 	// ---- Stats ------------------------------------------------------------
@@ -600,7 +600,7 @@ void ADeadfallZombie::SetupVisuals()
 
 	// ---- Locomotion loop --------------------------------------------------
 	const bool bPreferRun = ZombieType == EDeadfallZombieType::Runner;
-	LocomotionAnim = FindLocomotionAnim(BodyAsset, FString(GetArchetype(ZombieType).AssetName), bPreferRun);
+	LocomotionAnim = FindLocomotionAnim(BodyAsset, FString(GetZombieArchetype(ZombieType).AssetName), bPreferRun);
 	if (LocomotionAnim)
 	{
 		Body->PlayAnimation(LocomotionAnim, /*bLooping=*/ true);
@@ -1330,7 +1330,7 @@ void ADeadfallZombie::TurnToward(const FVector& Dir, float DeltaTime)
 	}
 
 	const float CurrentYaw = static_cast<float>(GetActorRotation().Yaw);
-	const float MaxStep = GetArchetype(ZombieType).TurnRateDeg * DeltaTime;
+	const float MaxStep = GetZombieArchetype(ZombieType).TurnRateDeg * DeltaTime;
 	SetActorRotation(FRotator(0.f, StepYawToward(CurrentYaw, YawDegOf(Dir), MaxStep), 0.f));
 }
 
