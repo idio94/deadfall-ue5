@@ -152,9 +152,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Deadfall|Player|Tuning")
 	float MouseSensitivity = 1.f;
 
-	/** Applied to the weapon mesh. Blender +Y barrels import as UE5 -Y, so +90 yaw aligns them along +X forward with the right arm on +Y. */
+	/**
+	 * Extra rotation for the imported weapon meshes, added on top of the measured import correction
+	 * (DeadfallAssets::GetNormalizedAssetForwardYawOffset, applied in RefreshWeaponMesh). Leave at zero
+	 * unless a mesh needs a manual nudge.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Deadfall|Player|Tuning")
-	FRotator WeaponMeshRotationOffset = FRotator(0.f, 90.f, 0.f);
+	FRotator WeaponMeshRotationOffset = FRotator::ZeroRotator;
 
 	/** Applied to the imported weapon meshes (not to the placeholder box). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Deadfall|Player|Tuning")

@@ -1438,11 +1438,27 @@ void ADeadfallCharacter::RefreshWeaponMesh()
 	}
 	else
 	{
+		// Imported art: the measured import correction puts the muzzle on +X, the tuning offset is added on top.
+		const float ForwardYawOffset = DeadfallAssets::GetNormalizedAssetForwardYawOffset();
+		const FRotator AppliedRotation(
+			WeaponMeshRotationOffset.Pitch,
+			WeaponMeshRotationOffset.Yaw + ForwardYawOffset,
+			WeaponMeshRotationOffset.Roll);
+
 		WeaponMesh->SetRelativeScale3D(WeaponMeshScale);
 		WeaponMesh->SetRelativeLocation(FVector::ZeroVector);
-		WeaponMesh->SetRelativeRotation(WeaponMeshRotationOffset);
+		WeaponMesh->SetRelativeRotation(AppliedRotation);
+
+		if (LoadedMesh)
+		{
+			const FBox WeaponBox = LoadedMesh->GetBoundingBox();
+			UE_LOG(LogDeadfall, Log, TEXT("ADeadfallCharacter: weapon mesh '%s' bounds Min=(%s) Max=(%s) forwardYaw=%.1f tuning=(%s) -> applied rotation (%s)"),
+				*LoadedMesh->GetName(), *WeaponBox.Min.ToString(), *WeaponBox.Max.ToString(),
+				ForwardYawOffset, *WeaponMeshRotationOffset.ToString(), *AppliedRotation.ToString());
+		}
 	}
 
+	WeaponMesh->SetHiddenInGame(false);
 	WeaponMesh->SetVisibility(!bIsDead);
 }
 

@@ -98,9 +98,13 @@ public:
 
 	// ---------------------------------------------------------------- Tuning
 
-	/** Added to the head yaw. Blender -Y turret barrels (SM_Sentry_Head, SM_Flamer_Head) import as UE5 +Y, so -90 yaw aligns barrels with GetHeadForward() (+X). */
+	/**
+	 * Extra yaw for the head mesh, added on top of the measured import correction
+	 * (DeadfallAssets::GetNormalizedAssetForwardYawOffset, resolved in InitDefense). Visual only:
+	 * GetHeadForward() ignores both. Leave at zero unless a head needs a manual nudge.
+	 */
 	UPROPERTY(EditAnywhere, Category = "Deadfall|Defense|Tuning")
-	float HeadMeshYawCorrection = -90.f;
+	float HeadMeshYawCorrection = 0.f;
 
 	/** Optional emissive material for the level ring. Falls back to the engine BasicShapeMaterial. */
 	UPROPERTY(EditAnywhere, Category = "Deadfall|Defense|Tuning")
@@ -187,6 +191,8 @@ private:
 
 	/** Current head yaw relative to the actor, in degrees. */
 	float HeadYawOffset = 0.f;
+	/** Import correction that puts the barrel of the imported head mesh on +X. Resolved in InitDefense, 0 for placeholder heads. */
+	float HeadAssetYawOffset = 0.f;
 	float HeadHeightCm = 118.f;
 
 	float FireCooldown = 0.f;

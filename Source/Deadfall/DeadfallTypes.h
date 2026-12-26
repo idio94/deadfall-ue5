@@ -1,9 +1,14 @@
 // DEADFALL - Quarantine Sector 07
-// Shared gameplay enums, structs and the static balance tables (DeadfallConfig).
+// Shared gameplay enums, structs, the static balance tables (DeadfallConfig) and the
+// imported-art orientation probe (DeadfallAssets::GetNormalizedAssetForwardYawOffset).
 
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/StaticMesh.h"
+#include "Logging/LogMacros.h"
+#include "Misc/PackageName.h"
+#include "UObject/UObjectGlobals.h"
 #include "DeadfallTypes.generated.h"
 
 // ---------------------------------------------------------------------------------------------
@@ -644,5 +649,112 @@ namespace DeadfallConfig
 		};
 
 		return Pads;
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Imported-art orientation
+// ---------------------------------------------------------------------------------------------
+
+/** Extends the DeadfallAssets namespace declared in Deadfall.h (the loaders themselves live there). */
+namespace DeadfallAssets
+{
+	/**
+	 * Yaw, in degrees, that turns the forward axis of the imported art onto UE5 +X.
+	 *
+	 * Every FPS weapon (SM_FPS_*), every zombie (SK_Zombie_*) and both turret heads (SM_Sentry_Head,
+	 * SM_Flamer_Head) leave Blender facing the same way: +Y forward, -X left, +Z up (glTF -Z forward).
+	 * Rather than guessing which UE5 axis the importer maps that onto, this measures it once on
+	 * SM_FPS_MK18: its muzzle reaches about 58.6 cm from the origin, the stock about 40.8 cm and the
+	 * sides at most 31.1 cm, so the horizontal half-axis with the largest extent is the muzzle.
+	 *
+	 *   +X largest ->    0      -X largest ->  180
+	 *   +Y largest ->  -90      -Y largest ->   90
+	 *
+	 * The result is cached after the first successful measurement. While SM_FPS_MK18 is not
+	 * available this returns 0 and tries again on the next call.
+	 *
+	 * Loads an asset: game thread only, and never from a constructor (CDO time).
+	 */
+	inline float GetNormalizedAssetForwardYawOffset()
+	{
+		static bool bResolved = false;
+		static bool bMissingLogged = false;
+		static float CachedYawOffset = 0.f;
+
+		if (bResolved)
+		{
+			return CachedYawOffset;
+		}
+
+		// Checking the package first keeps missing content silent instead of spamming load errors.
+		const FString ReferencePackage(TEXT("/Game/Deadfall/Weapons/SM_FPS_MK18"));
+		const UStaticMesh* ReferenceAsset = FPackageName::DoesPackageExist(ReferencePackage)
+			? LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Deadfall/Weapons/SM_FPS_MK18.SM_FPS_MK18"))
+			: nullptr;
+		const FBox ReferenceBox = ReferenceAsset ? ReferenceAsset->GetBoundingBox() : FBox(ForceInit);
+
+		// Outward reach from the mesh origin along each horizontal half-axis, in cm.
+		const float Extents[4] =
+		{
+			static_cast<float>(ReferenceBox.Max.X),
+			static_cast<float>(-ReferenceBox.Min.X),
+			static_cast<float>(ReferenceBox.Max.Y),
+			static_cast<float>(-ReferenceBox.Min.Y)
+		};
+		static const float YawOffsets[4] = { 0.f, 180.f, -90.f, 90.f };
+		static const TCHAR* const AxisNames[4] = { TEXT("+X"), TEXT("-X"), TEXT("+Y"), TEXT("-Y") };
+
+		int32 BestIndex = 0;
+		for (int32 Index = 1; Index < 4; ++Index)
+		{
+			if (Extents[Index] > Extents[BestIndex])
+			{
+				BestIndex = Index;
+			}
+		}
+
+		if (!ReferenceBox.IsValid || Extents[BestIndex] <= KINDA_SMALL_NUMBER)
+		{
+			// Not imported yet (or no usable bounds): no correction for now, and nothing is cached.
+			if (!bMissingLogged)
+			{
+				bMissingLogged = true;
+				UE_LOG(LogTemp, Warning, TEXT("DeadfallAssets: SM_FPS_MK18 is %s, asset forward yaw offset stays 0 until it can be measured."),
+					ReferenceAsset ? TEXT("loaded but has no usable bounds") : TEXT("not available"));
+			}
+			return 0.f;
+		}
+
+		float RunnerUp = Extents[BestIndex == 0 ? 1 : 0];
+		for (int32 Index = 0; Index < 4; ++Index)
+		{
+			if (Index != BestIndex)
+			{
+				RunnerUp = FMath::Max(RunnerUp, Extents[Index]);
+			}
+		}
+
+		CachedYawOffset = YawOffsets[BestIndex];
+		bResolved = true;
+
+		UE_LOG(LogTemp, Log, TEXT("DeadfallAssets: SM_FPS_MK18 bounds Min=(%s) Max=(%s); reach +X=%.1f -X=%.1f +Y=%.1f -Y=%.1f cm -> imported forward is %s, asset forward yaw offset = %.1f deg."),
+			*ReferenceBox.Min.ToString(), *ReferenceBox.Max.ToString(),
+			Extents[0], Extents[1], Extents[2], Extents[3], AxisNames[BestIndex], CachedYawOffset);
+
+		if (RunnerUp > Extents[BestIndex] * 0.9f)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("DeadfallAssets: SM_FPS_MK18 forward axis is ambiguous (best reach %.1f cm, runner-up %.1f cm). Check the export pivot and orientation."),
+				Extents[BestIndex], RunnerUp);
+		}
+
+		const float VerticalReach = static_cast<float>(FMath::Max(ReferenceBox.Max.Z, -ReferenceBox.Min.Z));
+		if (VerticalReach > Extents[BestIndex])
+		{
+			UE_LOG(LogTemp, Warning, TEXT("DeadfallAssets: SM_FPS_MK18 reaches further vertically (%.1f cm) than horizontally (%.1f cm). The import does not look Z-up, a yaw offset alone will not fix it."),
+				VerticalReach, Extents[BestIndex]);
+		}
+
+		return CachedYawOffset;
 	}
 }

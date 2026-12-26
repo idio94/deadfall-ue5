@@ -326,6 +326,33 @@ def log_import_summary():
             pass
         log_info("[IMPORT SUMMARY] {:8s}: Static={} Skeletal={} Anim={} Texture={}".format(label, sm, sk, an, tx))
 
+    # Log exact UE5 imported bounds for key orientation/scale reference assets.
+    for path in (
+        WEAP_DIR + "/SM_FPS_MK18",
+        WEAP_DIR + "/SM_FPS_M9",
+        DEF_DIR + "/SM_Sentry_Head",
+        DEF_DIR + "/SM_Flamer_Head",
+        ZOMBIE_DIR + "/Walker/SK_Zombie_Walker",
+        ZOMBIE_DIR + "/Runner/SK_Zombie_Runner",
+        ZOMBIE_DIR + "/Spitter/SK_Zombie_Spitter",
+        ZOMBIE_DIR + "/Brute/SK_Zombie_Brute",
+    ):
+        asset = load_asset(path)
+        if not asset:
+            continue
+        try:
+            if isinstance(asset, unreal.StaticMesh):
+                bb = asset.get_bounding_box()
+                log_info("[BOUNDS] {} Min=({:.1f},{:.1f},{:.1f}) Max=({:.1f},{:.1f},{:.1f})".format(
+                    asset.get_name(), bb.min.x, bb.min.y, bb.min.z, bb.max.x, bb.max.y, bb.max.z))
+            elif isinstance(asset, unreal.SkeletalMesh):
+                b = asset.get_bounds()
+                log_info("[BOUNDS] {} Origin=({:.1f},{:.1f},{:.1f}) Extent=({:.1f},{:.1f},{:.1f})".format(
+                    asset.get_name(), b.origin.x, b.origin.y, b.origin.z,
+                    b.box_extent.x, b.box_extent.y, b.box_extent.z))
+        except Exception as exc:
+            log_warn("[BOUNDS] {} failed: {}".format(path, exc))
+
 
 def find_static_meshes(folder_path, base_name):
     """Resolve the StaticMesh(es) an imported glTF produced."""

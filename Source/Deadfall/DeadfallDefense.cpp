@@ -210,12 +210,35 @@ void ADeadfallDefense::InitDefense(EDeadfallDefenseType InType, int32 InPadIndex
 	}
 	BaseMesh->SetStaticMesh(BaseAsset);
 
+	// Resolved here (runtime), not per tick: SetHeadYaw only reads the stored value.
+	HeadAssetYawOffset = 0.f;
+
 	if (bHasHead)
 	{
+		// Engine placeholder shapes need no import correction.
+		const bool bImportedHead = HeadAsset && !HeadAsset->GetPathName().StartsWith(TEXT("/Engine/"));
+		if (bImportedHead)
+		{
+			HeadAssetYawOffset = DeadfallAssets::GetNormalizedAssetForwardYawOffset();
+		}
+
 		HeadMesh->SetStaticMesh(HeadAsset);
 		HeadMesh->SetRelativeLocation(FVector(0.f, 0.f, HeadHeightCm));
+		HeadMesh->SetHiddenInGame(false);
 		HeadMesh->SetVisibility(true);
 		SetHeadYaw(0.f);
+
+		if (HeadAsset)
+		{
+			const FBox HeadBox = HeadAsset->GetBoundingBox();
+			UE_LOG(LogDeadfall, Log, TEXT("ADeadfallDefense: type=%d head mesh '%s' bounds Min=(%s) Max=(%s) forwardYaw=%.1f HeadMeshYawCorrection=%.1f -> head mesh yaw correction %.1f"),
+				static_cast<int32>(InType), *HeadAsset->GetName(), *HeadBox.Min.ToString(), *HeadBox.Max.ToString(),
+				HeadAssetYawOffset, HeadMeshYawCorrection, HeadAssetYawOffset + HeadMeshYawCorrection);
+		}
+		else
+		{
+			UE_LOG(LogDeadfall, Warning, TEXT("ADeadfallDefense: no head mesh for defense type %d"), static_cast<int32>(InType));
+		}
 	}
 	else
 	{
@@ -826,7 +849,9 @@ void ADeadfallDefense::RefreshTarget(float DeltaSeconds)
 void ADeadfallDefense::SetHeadYaw(float NewYawOffset)
 {
 	HeadYawOffset = FRotator3f::NormalizeAxis(NewYawOffset);
-	HeadMesh->SetRelativeRotation(FRotator(0.f, HeadYawOffset + HeadMeshYawCorrection, 0.f));
+
+	// Logical aim (GetHeadForward) is HeadYawOffset alone; the two corrections only line the mesh up with it.
+	HeadMesh->SetRelativeRotation(FRotator(0.f, HeadYawOffset + HeadAssetYawOffset + HeadMeshYawCorrection, 0.f));
 }
 
 float ADeadfallDefense::TurnHeadToward(const FVector& WorldTarget, float DegreesPerSecond, float DeltaSeconds)

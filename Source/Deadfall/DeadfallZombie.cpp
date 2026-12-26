@@ -594,6 +594,7 @@ void ADeadfallZombie::SetupVisuals()
 		FallbackRoot->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -HalfHeight), FQuat::Identity);
 	}
 
+	// Placeholder bodies never use this; the imported branch below adds the measured import correction.
 	MeshBaseRotation = FRotator(0.f, MeshYawOffset, 0.f).Quaternion();
 	LocomotionAnim = nullptr;
 	bHasSkeletalVisual = false;
@@ -618,12 +619,16 @@ void ADeadfallZombie::SetupVisuals()
 	}
 
 	// ---- Imported skeletal mesh -------------------------------------------
+	// Zombies leave Blender facing the same way as the weapons, so the same measured correction turns them onto +X.
+	const float ForwardYawOffset = DeadfallAssets::GetNormalizedAssetForwardYawOffset();
+	MeshBaseRotation = FRotator(0.f, ForwardYawOffset + MeshYawOffset, 0.f).Quaternion();
+
+	const FBoxSphereBounds AssetBounds = BodyAsset->GetBounds();
 	float MeshScale = IsBoss() ? BossScale : 1.f;
 	float FeetOffset = 0.f;
 
 	if (bAutoFitMeshHeight)
 	{
-		const FBoxSphereBounds AssetBounds = BodyAsset->GetBounds();
 		const float HeightZ = static_cast<float>(AssetBounds.BoxExtent.Z) * 2.f;
 		const float LargestSide = static_cast<float>(AssetBounds.BoxExtent.GetMax()) * 2.f;
 
@@ -631,9 +636,22 @@ void ADeadfallZombie::SetupVisuals()
 		const bool bUpright = HeightZ >= LargestSide * 0.35f;
 		const float MeshHeight = bUpright ? HeightZ : LargestSide;
 
+		// Under 1 cm or over 20 m tall in asset space: the skeleton was imported at a bad scale.
+		if (MeshHeight > 2000.f || MeshHeight < 1.f)
+		{
+			UE_LOG(LogDeadfall, Warning, TEXT("ADeadfallZombie: '%s' is %.3f cm tall in asset space (expected roughly 100-300 cm). Bad skeleton / import scale? Origin=(%s) BoxExtent=(%s)"),
+				*BodyAsset->GetName(), MeshHeight, *AssetBounds.Origin.ToString(), *AssetBounds.BoxExtent.ToString());
+		}
+
 		if (MeshHeight > KINDA_SMALL_NUMBER)
 		{
-			MeshScale = FMath::Clamp(HalfHeight * 2.f * MeshHeightFit / MeshHeight, 0.001f, 1000.f);
+			const float WantedScale = HalfHeight * 2.f * MeshHeightFit / MeshHeight;
+			MeshScale = FMath::Clamp(WantedScale, 0.001f, 50.f);
+			if (!FMath::IsNearlyEqual(MeshScale, WantedScale))
+			{
+				UE_LOG(LogDeadfall, Warning, TEXT("ADeadfallZombie: '%s' needs scale %.4f to fit its capsule, clamped to %.4f. It will not match the capsule height."),
+					*BodyAsset->GetName(), WantedScale, MeshScale);
+			}
 			if (bUpright)
 			{
 				FeetOffset = static_cast<float>(AssetBounds.Origin.Z - AssetBounds.BoxExtent.Z) * MeshScale;
@@ -646,6 +664,7 @@ void ADeadfallZombie::SetupVisuals()
 	Body->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -HalfHeight - FeetOffset), MeshBaseRotation);
 	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Body->SetVisibility(true);
+	Body->SetHiddenInGame(false);
 	Body->SetComponentTickEnabled(true);
 	bHasSkeletalVisual = true;
 
@@ -658,14 +677,16 @@ void ADeadfallZombie::SetupVisuals()
 		Body->PlayAnimation(LocomotionAnim, /*bLooping=*/ true);
 		Body->SetPlayRate(1.f);
 		Body->Play(/*bLooping=*/ true);
-		UE_LOG(LogDeadfall, Log, TEXT("ADeadfallZombie: %s using mesh '%s' + anim '%s'"),
-			*GetDisplayName(), *BodyAsset->GetName(), *LocomotionAnim->GetName());
 	}
 	else
 	{
 		UE_LOG(LogDeadfall, Warning, TEXT("ADeadfallZombie: no compatible Walk/Run/Idle sequence found for '%s' (skeleton '%s')"),
 			*BodyAsset->GetName(), BodyAsset->GetSkeleton() ? *BodyAsset->GetSkeleton()->GetName() : TEXT("null"));
 	}
+
+	UE_LOG(LogDeadfall, Log, TEXT("ADeadfallZombie: %s mesh '%s' Origin=(%s) BoxExtent=(%s) MeshScale=%.4f FeetOffset=%.2f forwardYaw=%.1f MeshYawOffset=%.1f anim '%s'"),
+		*GetDisplayName(), *BodyAsset->GetName(), *AssetBounds.Origin.ToString(), *AssetBounds.BoxExtent.ToString(),
+		MeshScale, FeetOffset, ForwardYawOffset, MeshYawOffset, LocomotionAnim ? *LocomotionAnim->GetName() : TEXT("none"));
 }
 
 void ADeadfallZombie::BuildFallbackBody()
