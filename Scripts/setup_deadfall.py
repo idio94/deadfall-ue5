@@ -457,6 +457,17 @@ def build_wet_asphalt():
         to_property(base, "MP_BASE_COLOR")
 
         rough = expr(mat, "LinearInterpolate", const_a=0.62, const_b=0.08)
+        try:
+            shimmer_pos = binop(
+                mat, "Add",
+                expr(mat, "WorldPosition"),
+                binop(mat, "Multiply", expr(mat, "Time"), 140.0),
+            )
+            ripple = expr(mat, "Noise", scale=0.045, levels=2, output_min=0.06, output_max=0.14)
+            connect(shimmer_pos, ripple, "Position")
+            connect(ripple, rough, "B")
+        except Exception:
+            pass
         connect(mask, rough, "Alpha")
         to_property(rough, "MP_ROUGHNESS")
     except Exception as exc:
@@ -546,6 +557,42 @@ def build_surface(name, tex_name, tile, roughness, metallic=None, tint=None, fal
     return mat
 
 
+def build_solid_emissive(name, rgb, intensity):
+    """Unlit solid emissive material for sodium lamps, searchlight lenses, etc."""
+    mat = create_or_load_material(name)
+    try_set_prop(mat, "shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    tint = expr(mat, "Constant3Vector", constant=color(*rgb))
+    to_property(binop(mat, "Multiply", tint, intensity), "MP_EMISSIVE_COLOR")
+    finish_material(mat)
+    return mat
+
+
+def build_flat_pbr(name, rgb, roughness, metallic=0.0):
+    """Simple weathered flat opaque PBR material for road markings."""
+    mat = create_or_load_material(name)
+    to_property(expr(mat, "Constant3Vector", constant=color(*rgb)), "MP_BASE_COLOR")
+    to_property(constant(mat, roughness), "MP_ROUGHNESS")
+    if metallic > 0.0:
+        to_property(constant(mat, metallic), "MP_METALLIC")
+    finish_material(mat)
+    return mat
+
+
+def build_rain_streak():
+    """Translucent unlit cool silver-blue rain streak material for ADeadfallStormDirector."""
+    mat = create_or_load_material("M_Rain_Streak")
+    try_set_prop(mat, "blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    try_set_prop(mat, "shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    try_set_prop(mat, "two_sided", True)
+    tint = vector_param(mat, "Color", color(0.68, 0.80, 0.96, 1.0))
+    boost = scalar_param(mat, "EmissiveBoost", 1.6)
+    opacity = scalar_param(mat, "Opacity", 0.26)
+    to_property(binop(mat, "Multiply", tint, boost), "MP_EMISSIVE_COLOR")
+    to_property(opacity, "MP_OPACITY")
+    finish_material(mat)
+    return mat
+
+
 def build_materials():
     ensure_dir(MAT_DIR)
     mats = {}
@@ -560,6 +607,14 @@ def build_materials():
         ("recess", lambda: build_surface("M_Shell_Recess", "concrete", 1.0, 0.92, tint=(0.18, 0.20, 0.24))),
         ("powercore", lambda: build_surface("M_PowerCore_Fallback", "gunmetal", 1.0, 0.32,
                                             metallic=0.85, fallback=(0.12, 0.13, 0.14))),
+        ("steel_pole", lambda: build_surface("M_Steel_Pole", "rust_metal", 2.0, 0.42,
+                                             metallic=0.78, tint=(0.48, 0.50, 0.54),
+                                             fallback=(0.24, 0.25, 0.27))),
+        ("lamp_sodium", lambda: build_solid_emissive("M_Lamp_Sodium", (1.0, 0.65, 0.24), 12.0)),
+        ("lamp_searchlight", lambda: build_solid_emissive("M_Lamp_Searchlight", (0.82, 0.92, 1.0), 16.0)),
+        ("stripe_yellow", lambda: build_flat_pbr("M_Road_Stripe_Yellow", (0.85, 0.62, 0.08), 0.55)),
+        ("stripe_white", lambda: build_flat_pbr("M_Road_Stripe_White", (0.76, 0.78, 0.80), 0.55)),
+        ("rain", build_rain_streak),
     ]
     for key, builder in builders:
         try:
@@ -709,17 +764,87 @@ def open_fresh_level():
     log_info("Using blank map fallback (saved to {} at the end)".format(MAP_PATH))
 
 
-def spawn_box(label, loc, scale, material):
+def spawn_box(label, loc, scale, material, rot=None, collision="BlockAll"):
     cube = EAL.load_asset("/Engine/BasicShapes/Cube")
-    actor = spawn(cube, loc, label=label)
+    actor = spawn(cube, loc, rot=rot, label=label)
     if not actor:
         return None
     actor.set_actor_scale3d(unreal.Vector(*scale))
     comp = actor.static_mesh_component
-    comp.set_collision_profile_name("BlockAll")
+    comp.set_collision_profile_name(collision)
+    if collision == "NoCollision":
+        try_set_prop(comp, "cast_shadow", False)
     if material:
         comp.set_material(0, material)
     return actor
+
+
+def spawn_cyl(label, loc, scale, material, rot=None, collision="NoCollision"):
+    cyl = EAL.load_asset("/Engine/BasicShapes/Cylinder")
+    actor = spawn(cyl, loc, rot=rot, label=label)
+    if not actor:
+        return None
+    actor.set_actor_scale3d(unreal.Vector(*scale))
+    comp = actor.static_mesh_component
+    comp.set_collision_profile_name(collision)
+    if collision == "NoCollision":
+        try_set_prop(comp, "cast_shadow", False)
+    if material:
+        comp.set_material(0, material)
+    return actor
+
+
+def build_boulevard_props(mats):
+    steel = mats.get("steel_pole")
+    sodium = mats.get("lamp_sodium")
+    search_lens = mats.get("lamp_searchlight")
+    yellow = mats.get("stripe_yellow")
+    white = mats.get("stripe_white")
+    concrete = mats.get("concrete")
+
+    # 6 physical streetlamp poles + cantilever arms + glowing sodium vapor fixtures
+    for x in (-1600, 0, 1600):
+        for sign, side in ((-1, "W"), (1, "E")):
+            pole_y = sign * 1500
+            arm_y = sign * 1425
+            lamp_y = sign * 1350
+            spawn_cyl("LampPole_{}_{}".format(side, x), (x, pole_y, 350), (0.14, 0.14, 7.0),
+                      steel, collision="BlockAll")
+            spawn_box("LampArm_{}_{}".format(side, x), (x, arm_y, 695), (0.12, 1.8, 0.12),
+                      steel, collision="NoCollision")
+            spawn_box("LampHead_{}_{}".format(side, x), (x, lamp_y, 695), (0.34, 0.56, 0.14),
+                      steel, collision="NoCollision")
+            spawn_box("LampGlow_{}_{}".format(side, x), (x, lamp_y, 686), (0.28, 0.48, 0.05),
+                      sodium, collision="NoCollision")
+
+    # 2 gantry searchlight housings + bright lens disks
+    for idx, (pos, target) in enumerate((((250, -520, 775), (-900, 0, 60)),
+                                         ((250, 520, 775), (1200, 0, 60)))):
+        aim = look_at(pos, target)
+        fwd_rot = rotator(pitch=aim.pitch - 90.0, yaw=aim.yaw, roll=0.0)
+        spawn_cyl("SearchHousing_{}".format(idx + 1), pos, (0.48, 0.48, 0.65),
+                  steel, rot=fwd_rot, collision="NoCollision")
+        dx = target[0] - pos[0]
+        dy = target[1] - pos[1]
+        dz = target[2] - pos[2]
+        dlen = max((dx * dx + dy * dy + dz * dz) ** 0.5, 1.0)
+        lens_pos = (pos[0] + dx / dlen * 34.0, pos[1] + dy / dlen * 34.0, pos[2] + dz / dlen * 34.0)
+        spawn_cyl("SearchLens_{}".format(idx + 1), lens_pos,
+                  (0.40, 0.40, 0.08), search_lens, rot=fwd_rot, collision="NoCollision")
+
+    # Weathered road markings flush at Z=0.6 cm (NoCollision)
+    spawn_box("RoadStripe_CenterW", (200, -14, 0.6), (56.0, 0.14, 0.012), yellow, collision="NoCollision")
+    spawn_box("RoadStripe_CenterE", (200,  14, 0.6), (56.0, 0.14, 0.012), yellow, collision="NoCollision")
+    for lane_y, lane_name in ((-640, "W"), (640, "E")):
+        for seg_idx, seg_x in enumerate(range(-2400, 2900, 500)):
+            spawn_box("RoadDash_{}_{}".format(lane_name, seg_idx),
+                      (seg_x, lane_y, 0.6), (2.2, 0.14, 0.012), white, collision="NoCollision")
+
+    # Concrete Jersey barriers along outer boulevard curbs (clear of pads, armory, sedans, flank lanes)
+    for bx in (-2200, -700, 200, 2200):
+        for sign, side in ((-1, "W"), (1, "E")):
+            spawn_box("JerseyBarrier_{}_{}".format(side, bx),
+                      (bx, sign * 1680, 47.5), (2.6, 0.50, 0.95), concrete, collision="BlockAll")
 
 
 def build_geometry(mats):
@@ -749,6 +874,8 @@ def build_geometry(mats):
             if actor:
                 actor.static_mesh_component.set_collision_profile_name("BlockAll")
                 log_info("Placed {} at {} yaw={}".format(label + suffix, loc, yaw))
+
+    build_boulevard_props(mats)
 
 
 def set_first(obj, names, values):
@@ -787,11 +914,38 @@ def build_gameplay():
     if nav:
         nav.set_actor_scale3d(unreal.Vector(42.0, 42.0, 6.0))
 
+    vfx_cls = load_game_class("/Script/Deadfall.DeadfallVfxManager")
+    if vfx_cls:
+        spawn(vfx_cls, (0, 0, 0), label="DeadfallVfxManager")
+    else:
+        log_warn("DeadfallVfxManager class not found (GameMode will spawn it at BeginPlay)")
 
-def spawn_light(cls, label, loc, rot, rgb, intensity, units="CANDELAS", **props):
+    storm_cls = load_game_class("/Script/Deadfall.DeadfallStormDirector")
+    if storm_cls:
+        spawn(storm_cls, (0, 0, 0), label="DeadfallStormDirector")
+    else:
+        log_warn("DeadfallStormDirector class not found (GameMode will spawn it at BeginPlay)")
+
+
+def add_actor_tag(actor, tag_name):
+    if not actor:
+        return
+    try:
+        tags = list(actor.get_editor_property("tags") or [])
+        t = unreal.Name(tag_name)
+        if t not in tags:
+            tags.append(t)
+        actor.set_editor_property("tags", tags)
+    except Exception:
+        pass
+
+
+def spawn_light(cls, label, loc, rot, rgb, intensity, units="CANDELAS", tag=None, **props):
     actor = spawn(cls, loc, rot, label)
     if not actor:
         return None
+    if tag:
+        add_actor_tag(actor, tag)
     comp = actor.root_component
     comp.set_mobility(unreal.ComponentMobility.MOVABLE)
     comp.set_light_color(color(*rgb))
@@ -833,10 +987,11 @@ def build_post_process():
 def build_lighting():
     # Low warm amber dusk sun (physically calibrated for UE5 Lumen + EV100 auto-exposure).
     spawn_light(unreal.DirectionalLight, "Sun_Dusk", (0, 0, 2000), rotator(pitch=-12.0, yaw=-35.0),
-                (1.0, 0.72, 0.48), 3.8, units="LUX", atmosphere_sun_light=True,
+                (1.0, 0.72, 0.48), 3.8, units="LUX", tag="Sun_Dusk", atmosphere_sun_light=True,
                 volumetric_scattering_intensity=1.2, cast_shadows=True)
 
     sky = spawn(unreal.SkyLight, (0, 0, 1500), label="SkyLight")
+    add_actor_tag(sky, "SkyLight")
     sky_comp = sky.root_component
     sky_comp.set_mobility(unreal.ComponentMobility.MOVABLE)
     sky_comp.set_light_color(color(0.76, 0.85, 1.0))
@@ -883,22 +1038,22 @@ def build_lighting():
     for index, (pos, target) in enumerate((((250, -520, 760), (-900, 0, 60)),
                                            ((250, 520, 760), (1200, 0, 60)))):
         spawn_light(unreal.SpotLight, "Searchlight_{}".format(index + 1), pos, look_at(pos, target),
-                    (0.76, 0.88, 1.0), 4200.0, units="CANDELAS",
+                    (0.76, 0.88, 1.0), 4200.0, units="CANDELAS", tag="Searchlight",
                     volumetric_scattering_intensity=1.5, attenuation_radius=3400.0,
                     outer_cone_angle=26.0, inner_cone_angle=14.0,
                     source_radius=16.0, soft_source_radius=32.0)
 
     # Practical hero accent lights (balanced candelas for clean wet-asphalt reflections).
     practicals = [
-        ("Cruiser_Red",    (950, -850, 210),    (1.0, 0.06, 0.05), 280.0, 650.0),
-        ("Cruiser_Blue",   (950, -790, 210),    (0.08, 0.25, 1.0), 280.0, 650.0),
-        ("SedanFire_1",    (-1250, -1400, 130), (1.0, 0.42, 0.08), 580.0, 750.0),
-        ("SedanFire_2",    (-1600, 1550, 130),  (1.0, 0.42, 0.08), 580.0, 750.0),
-        ("Armory_Emerald", (-250, 1340, 220),   (0.12, 1.0, 0.45), 380.0, 700.0),
+        ("Cruiser_Red",    (950, -850, 210),    (1.0, 0.06, 0.05), 280.0, 650.0, "Cruiser_Red"),
+        ("Cruiser_Blue",   (950, -790, 210),    (0.08, 0.25, 1.0), 280.0, 650.0, "Cruiser_Blue"),
+        ("SedanFire_1",    (-1250, -1400, 130), (1.0, 0.42, 0.08), 580.0, 750.0, "SedanFire"),
+        ("SedanFire_2",    (-1600, 1550, 130),  (1.0, 0.42, 0.08), 580.0, 750.0, "SedanFire"),
+        ("Armory_Emerald", (-250, 1340, 220),   (0.12, 1.0, 0.45), 380.0, 700.0, None),
     ]
-    for label, pos, rgb, intensity, radius in practicals:
+    for label, pos, rgb, intensity, radius, tag in practicals:
         spawn_light(unreal.PointLight, label, pos, None, rgb, intensity,
-                    units="CANDELAS", attenuation_radius=radius,
+                    units="CANDELAS", tag=tag, attenuation_radius=radius,
                     source_radius=16.0, soft_source_radius=32.0)
 
 

@@ -17,7 +17,7 @@
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
-#include "DrawDebugHelpers.h"
+#include "DeadfallVfx.h"
 #include "Engine/EngineTypes.h"
 #include "Engine/HitResult.h"
 #include "Engine/SkeletalMesh.h"
@@ -893,10 +893,14 @@ bool ADeadfallZombie::ApplyZombieDamage(float Damage, bool bHeadshot, const FVec
 		PlayerAggroTimer = PlayerAggroSeconds;
 	}
 
-	if (const UWorld* World = GetWorld())
+	if (ADeadfallGameMode* VfxGM = FindDeadfallGameMode(this))
 	{
-		DrawDebugPoint(World, HitLocation, bHeadshot ? 12.f : 8.f, BloodColor, false, 0.12f, 0);
-		DrawDebugLine(World, HitLocation, HitLocation + SafeDir * (bHeadshot ? 45.f : 28.f), BloodColor, false, 0.12f, 0, 2.f);
+		if (ADeadfallVfxManager* Vfx = VfxGM->GetVfx())
+		{
+			const FLinearColor BloodLin(BloodColor);
+			Vfx->SpawnOrb(HitLocation, 4.5f, bHeadshot ? 28.f : 18.f, BloodLin, bHeadshot ? 8.f : 5.5f, 0.16f, SafeDir * 85.f + FVector(0.f, 0.f, 35.f));
+			Vfx->SpawnBeam(HitLocation, HitLocation + SafeDir * (bHeadshot ? 52.f : 34.f), bHeadshot ? 1.8f : 1.2f, BloodLin, 6.f, 0.14f);
+		}
 	}
 
 	PlayVocal(FindDeadfallGameMode(this));
@@ -978,9 +982,14 @@ void ADeadfallZombie::Tick(float DeltaTime)
 				FMath::FRandRange(-HalfHeight * 0.3f, HalfHeight));
 			const FColor& EmberColor = EmberColors[FMath::RandRange(0, static_cast<int32>(UE_ARRAY_COUNT(EmberColors)) - 1)];
 
-			const UWorld* World = GetWorld();
-			DrawDebugPoint(World, Ember, FMath::FRandRange(5.f, 10.f), EmberColor, false, 0.22f, 0);
-			DrawDebugLine(World, Ember, Ember + FVector(0.f, 0.f, FMath::FRandRange(14.f, 34.f)), EmberColor, false, 0.18f, 0, 1.5f);
+			if (ADeadfallGameMode* VfxGM = FindDeadfallGameMode(this))
+			{
+				if (ADeadfallVfxManager* Vfx = VfxGM->GetVfx())
+				{
+					const FLinearColor EmberLin(EmberColor);
+					Vfx->SpawnOrb(Ember, 4.f, 1.5f, EmberLin, 10.f, 0.28f, FVector(FMath::FRandRange(-20.f, 20.f), FMath::FRandRange(-20.f, 20.f), 90.f));
+				}
+			}
 		}
 
 		if (Hp <= 0.f)
@@ -1422,6 +1431,8 @@ void ADeadfallZombie::ResolveMeleeSwing(ADeadfallGameMode* GM)
 	FVector Impact = VictimLocation;
 	Impact.Z = Chest.Z;
 
+	ADeadfallVfxManager* Vfx = GM ? GM->GetVfx() : nullptr;
+
 	switch (Kind)
 	{
 	case ETargetKind::Player:
@@ -1429,7 +1440,12 @@ void ADeadfallZombie::ResolveMeleeSwing(ADeadfallGameMode* GM)
 		const float HalfHeight = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 		if (GM && FMath::Abs(VictimLocation.Z - Origin.Z) <= HalfHeight + MeleeHeightToleranceCm)
 		{
-			DrawDebugLine(GetWorld(), Chest, Impact, ClawColor, false, 0.1f, 0, 3.f);
+			if (Vfx)
+			{
+				const FLinearColor ClawLin(ClawColor);
+				Vfx->SpawnBeam(Chest, Impact, 1.6f, ClawLin, 9.f, 0.12f);
+				Vfx->SpawnOrb(Impact, 5.f, 18.f, ClawLin, 8.f, 0.12f);
+			}
 			GM->DamagePlayer(AttackDamage, Origin);
 		}
 		break;
@@ -1440,7 +1456,12 @@ void ADeadfallZombie::ResolveMeleeSwing(ADeadfallGameMode* GM)
 		ADeadfallDefense* Defense = Cast<ADeadfallDefense>(Victim);
 		if (Defense && Defense->IsAlive())
 		{
-			DrawDebugLine(GetWorld(), Chest, Impact, ClawColor, false, 0.1f, 0, 3.f);
+			if (Vfx)
+			{
+				const FLinearColor ClawLin(ClawColor);
+				Vfx->SpawnBeam(Chest, Impact, 1.6f, ClawLin, 9.f, 0.12f);
+				Vfx->SpawnOrb(Impact, 5.f, 18.f, ClawLin, 8.f, 0.12f);
+			}
 
 			// May destroy the defense, and a shock barricade may kill this zombie in return:
 			// nothing after this line may assume either of them is still alive.
@@ -1454,7 +1475,12 @@ void ADeadfallZombie::ResolveMeleeSwing(ADeadfallGameMode* GM)
 		ADeadfallPowerCore* Core = Cast<ADeadfallPowerCore>(Victim);
 		if (Core && !Core->IsDestroyed())
 		{
-			DrawDebugLine(GetWorld(), Chest, Impact, ClawColor, false, 0.1f, 0, 3.f);
+			if (Vfx)
+			{
+				const FLinearColor ClawLin(ClawColor);
+				Vfx->SpawnBeam(Chest, Impact, 1.6f, ClawLin, 9.f, 0.12f);
+				Vfx->SpawnOrb(Impact, 5.f, 18.f, ClawLin, 8.f, 0.12f);
+			}
 			Core->TakeCoreDamage(AttackDamage);
 		}
 		break;
@@ -1505,9 +1531,12 @@ bool ADeadfallZombie::TickSpitter(ADeadfallGameMode* GM, const FTargetInfo& Targ
 			// Retch: a lunge of the body, a thin green streak and a wet snarl.
 			LungeTimer = SwingWindupDuration + LungeRecoverySeconds;
 
-			const UWorld* World = GetWorld();
-			DrawDebugLine(World, AcidStart, AcidEnd, AcidColor, false, 0.12f, 0, 1.5f);
-			DrawDebugSphere(World, AcidStart, AcidGlobRadiusCm * 1.6f, 8, AcidColor, false, 0.12f, 0, 2.f);
+			if (ADeadfallVfxManager* Vfx = GM ? GM->GetVfx() : nullptr)
+			{
+				const FLinearColor AcidLin(AcidColor);
+				Vfx->SpawnBeam(AcidStart, AcidEnd, 1.4f, AcidLin, 9.f, 0.14f);
+				Vfx->SpawnOrb(AcidStart, AcidGlobRadiusCm * 1.4f, AcidGlobRadiusCm * 0.4f, AcidLin, 11.f, 0.16f);
+			}
 
 			if (UDeadfallSoundSynthesizer* Synth = GM ? GM->GetSoundSynth() : nullptr)
 			{
@@ -1551,7 +1580,6 @@ void ADeadfallZombie::TickAcid(float DeltaTime, ADeadfallGameMode* GM)
 		return;
 	}
 
-	const UWorld* World = GetWorld();
 	const float FlightTime = FMath::Max(AcidFlightTime, KINDA_SMALL_NUMBER);
 	const float PrevAlpha = FMath::Clamp(AcidElapsed / FlightTime, 0.f, 1.f);
 	AcidElapsed += DeltaTime;
@@ -1566,8 +1594,12 @@ void ADeadfallZombie::TickAcid(float DeltaTime, ADeadfallGameMode* GM)
 	};
 
 	const FVector Glob = PointAt(Alpha);
-	DrawDebugLine(World, PointAt(PrevAlpha), Glob, AcidColor, false, 0.12f, 0, 5.f);
-	DrawDebugSphere(World, Glob, AcidGlobRadiusCm, 6, AcidCoreColor, false, 0.05f, 0, 2.f);
+	ADeadfallVfxManager* Vfx = GM ? GM->GetVfx() : nullptr;
+	if (Vfx)
+	{
+		Vfx->SpawnBeam(PointAt(PrevAlpha), Glob, 3.2f, FLinearColor(AcidColor), 10.f, 0.14f);
+		Vfx->SpawnOrb(Glob, AcidGlobRadiusCm, AcidGlobRadiusCm * 0.6f, FLinearColor(AcidCoreColor), 12.f, 0.08f);
+	}
 
 	if (Alpha < 1.f)
 	{
@@ -1581,8 +1613,14 @@ void ADeadfallZombie::TickAcid(float DeltaTime, ADeadfallGameMode* GM)
 	AcidKind = ETargetKind::None;
 	AcidVictim.Reset();
 
-	DrawDebugSphere(World, AcidEnd, AcidSplashRadiusCm * 0.4f, 10, AcidColor, false, 0.3f, 0, 2.5f);
-	DrawDebugSphere(World, AcidEnd, AcidSplashRadiusCm * 0.2f, 8, AcidCoreColor, false, 0.2f, 0, 2.f);
+	if (Vfx)
+	{
+		const FLinearColor AcidLin(AcidColor);
+		const FLinearColor AcidCoreLin(AcidCoreColor);
+		Vfx->SpawnOrb(AcidEnd, 14.f, AcidSplashRadiusCm * 0.42f, AcidCoreLin, 12.f, 0.30f, FVector(0.f, 0.f, 45.f));
+		Vfx->SpawnShockwave(AcidEnd + FVector(0.f, 0.f, 6.f), 20.f, AcidSplashRadiusCm * 0.55f, AcidLin, 10.f, 0.38f);
+		Vfx->SpawnFlashLight(AcidEnd + FVector(0.f, 0.f, 25.f), AcidLin, 420.f, 450.f, 0.25f);
+	}
 
 	if (!IsValid(Victim))
 	{

@@ -11,7 +11,7 @@
 #include "Components/PointLightComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
-#include "DrawDebugHelpers.h"
+#include "DeadfallVfx.h"
 #include "Engine/PointLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -428,8 +428,17 @@ void ADeadfallDefense::Explode()
 			Flash->SetLifeSpan(ExplosionFlashSeconds);
 		}
 
-		DrawDebugSphere(World, Location, 90.f, 12, FlameColors[0], false, ExplosionFlashSeconds, 0, 4.f);
-		DrawDebugSphere(World, Location, 150.f, 12, FlameColors[2], false, ExplosionFlashSeconds * 0.6f, 0, 2.f);
+		if (ADeadfallGameMode* VfxGM = GetGameMode(this))
+		{
+			if (ADeadfallVfxManager* Vfx = VfxGM->GetVfx())
+			{
+				const FLinearColor BlastCore(1.0f, 0.62f, 0.14f, 1.0f);
+				const FLinearColor BlastOuter(1.0f, 0.25f, 0.05f, 1.0f);
+				Vfx->SpawnOrb(Location, 24.f, 160.f, BlastCore, 16.f, ExplosionFlashSeconds * 0.85f, FVector(0.f, 0.f, 55.f));
+				Vfx->SpawnShockwave(Location + FVector(0.f, 0.f, 12.f), 25.f, 240.f, BlastOuter, 12.f, ExplosionFlashSeconds);
+				Vfx->SpawnFlashLight(Location + FVector(0.f, 0.f, 30.f), ExplosionColor, ExplosionFlashCd, LightRadiusCm * 1.6f, ExplosionFlashSeconds);
+			}
+		}
 	}
 
 	UE_LOG(LogDeadfall, Log, TEXT("Defense on pad %d destroyed (kills=%d)"), PadIndex, Kills);
@@ -518,7 +527,8 @@ void ADeadfallDefense::TickSentry(float DeltaSeconds)
 
 	RefreshTarget(DeltaSeconds);
 
-	const UWorld* World = GetWorld();
+	ADeadfallGameMode* VfxGM = GetGameMode(this);
+	ADeadfallVfxManager* Vfx = VfxGM ? VfxGM->GetVfx() : nullptr;
 	ADeadfallZombie* Target = CurrentTarget.Get();
 
 	if (!Target)
@@ -530,8 +540,11 @@ void ADeadfallDefense::TickSentry(float DeltaSeconds)
 		const float MaxStep = 60.f * DeltaSeconds;
 		SetHeadYaw(HeadYawOffset + FMath::Clamp(Delta, -MaxStep, MaxStep));
 
-		const FVector Muzzle = GetMuzzleLocation();
-		DrawDebugLine(World, Muzzle, Muzzle + GetHeadForward() * (RangeCm * 0.45f), StandbyLaserColor, false, 0.06f, 0, 0.6f);
+		if (Vfx)
+		{
+			const FVector Muzzle = GetMuzzleLocation();
+			Vfx->SpawnBeam(Muzzle, Muzzle + GetHeadForward() * (RangeCm * 0.45f), 0.45f, FLinearColor(StandbyLaserColor), 4.5f, 0.07f);
+		}
 		return;
 	}
 
@@ -542,7 +555,10 @@ void ADeadfallDefense::TickSentry(float DeltaSeconds)
 	// Laser sight follows the head, so it visibly swings onto the target.
 	FVector LaserEnd = Muzzle + GetHeadForward() * FVector::Dist2D(Muzzle, AimPoint);
 	LaserEnd.Z = AimPoint.Z;
-	DrawDebugLine(World, Muzzle, LaserEnd, LaserColor, false, 0.06f, 0, 1.2f);
+	if (Vfx)
+	{
+		Vfx->SpawnBeam(Muzzle, LaserEnd, 0.65f, FLinearColor(LaserColor), 7.5f, 0.07f);
+	}
 
 	if (FireCooldown > 0.f || YawError > SentryAimToleranceDeg)
 	{
@@ -550,8 +566,12 @@ void ADeadfallDefense::TickSentry(float DeltaSeconds)
 	}
 	FireCooldown = 1.f / FMath::Max(FireRate, 0.01f);
 
-	DrawDebugLine(World, Muzzle, AimPoint, TracerColor, false, 0.05f, 0, 2.5f);
-	DrawDebugPoint(World, AimPoint, 9.f, TracerColor, false, 0.05f, 0);
+	if (Vfx)
+	{
+		const FLinearColor TracerLin(TracerColor);
+		Vfx->SpawnBeam(Muzzle, AimPoint, 1.1f, TracerLin, 16.0f, 0.06f);
+		Vfx->SpawnOrb(AimPoint, 4.f, 14.f, TracerLin, 14.0f, 0.09f);
+	}
 	FlashActionLight(SentryMuzzleColor, SentryFlashCd, Muzzle);
 	if (UDeadfallSoundSynthesizer* Synth = GetSynth(this))
 	{
@@ -635,20 +655,24 @@ void ADeadfallDefense::TickFlamer(float DeltaSeconds)
 	}
 	FireCooldown = 1.f / FMath::Max(FireRate, 0.01f);
 
-	const UWorld* World = GetWorld();
+	ADeadfallGameMode* VfxGM = GetGameMode(this);
+	ADeadfallVfxManager* Vfx = VfxGM ? VfxGM->GetVfx() : nullptr;
 	const FVector Pivot = HeadMesh->GetComponentLocation();
 	const FVector Muzzle = GetMuzzleLocation();
 	const FVector Forward = GetHeadForward();
 	const float HalfAngleRad = FMath::DegreesToRadians(FlamerConeAngleDeg * 0.5f);
 
 	// Flame jet.
-	for (int32 Ray = 0; Ray < FlamerJetRays; ++Ray)
+	if (Vfx)
 	{
-		const FVector Dir = FMath::VRandCone(Forward, HalfAngleRad);
-		const FVector End = Muzzle + Dir * (RangeCm * FMath::FRandRange(0.55f, 1.f));
-		const FColor& Color = FlameColors[Ray % UE_ARRAY_COUNT(FlameColors)];
-		DrawDebugLine(World, Muzzle, End, Color, false, 0.16f, 0, FMath::FRandRange(4.f, 9.f));
-		DrawDebugSphere(World, End, FMath::FRandRange(16.f, 38.f), 8, Color, false, 0.16f, 0, 1.5f);
+		for (int32 Ray = 0; Ray < FlamerJetRays; ++Ray)
+		{
+			const FVector Dir = FMath::VRandCone(Forward, HalfAngleRad);
+			const FVector End = Muzzle + Dir * (RangeCm * FMath::FRandRange(0.55f, 1.f));
+			const FLinearColor FlameLin(FlameColors[Ray % UE_ARRAY_COUNT(FlameColors)]);
+			Vfx->SpawnBeam(Muzzle, End, FMath::FRandRange(5.5f, 8.5f), FlameLin, 12.f, 0.16f);
+			Vfx->SpawnOrb(End, 12.f, 42.f, FlameLin, 11.f, 0.22f, Forward * 180.f + FVector(0.f, 0.f, 50.f));
+		}
 	}
 
 	// Everything alive inside the cone burns. Measured from the head pivot so zombies hugging the muzzle still count.
@@ -863,31 +887,17 @@ void ADeadfallDefense::DrawLightningBolt(const FVector& From, const FVector& To,
 {
 	using namespace DeadfallDefensePrivate;
 
-	const UWorld* World = GetWorld();
+	ADeadfallGameMode* VfxGM = GetGameMode(this);
+	ADeadfallVfxManager* Vfx = VfxGM ? VfxGM->GetVfx() : nullptr;
 	const FVector Axis = To - From;
 	const float Length = static_cast<float>(Axis.Size());
-	if (!World || Length < 1.f)
+	if (!Vfx || Length < 1.f)
 	{
 		return;
 	}
 
-	FVector Right, Up;
-	(Axis / Length).FindBestAxisVectors(Right, Up);
 	const float Jitter = FMath::Min(Length * 0.12f, 45.f);
-
-	FVector Prev = From;
-	for (int32 Segment = 1; Segment <= LightningSegments; ++Segment)
-	{
-		FVector Point = From + Axis * (static_cast<float>(Segment) / LightningSegments);
-		if (Segment < LightningSegments)
-		{
-			Point += Right * FMath::FRandRange(-Jitter, Jitter) + Up * FMath::FRandRange(-Jitter, Jitter);
-		}
-
-		DrawDebugLine(World, Prev, Point, Color, false, LifeTime, 0, Thickness);
-		DrawDebugLine(World, Prev, Point, ArcCoreColor, false, LifeTime, 0, Thickness * 0.35f);
-		Prev = Point;
-	}
+	Vfx->SpawnLightning(From, To, LightningSegments, Jitter, FMath::Max(Thickness * 0.45f, 0.8f), FLinearColor(Color), 18.0f, LifeTime);
 }
 
 FLinearColor ADeadfallDefense::GetTypeColor() const

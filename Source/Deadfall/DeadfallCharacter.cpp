@@ -21,7 +21,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
-#include "DrawDebugHelpers.h"
+#include "DeadfallVfx.h"
 #include "Engine/EngineTypes.h"
 #include "Engine/HitResult.h"
 #include "Engine/PointLight.h"
@@ -1146,16 +1146,38 @@ void ADeadfallCharacter::FireShot(const FDeadfallWeaponConfig& Cfg)
 				// Kill detection goes through IsAlive(), so it does not depend on ApplyZombieDamage's return value.
 				bAnyKill |= !Zombie->IsAlive();
 
-				DrawDebugPoint(World, Hit.ImpactPoint, bHeadshot ? 11.f : 8.f, BloodColor, false, 0.12f, 0);
+				if (ADeadfallGameMode* VfxGM = GetDeadfallGameMode())
+				{
+					if (ADeadfallVfxManager* Vfx = VfxGM->GetVfx())
+					{
+						const FLinearColor BloodLin(BloodColor);
+						Vfx->SpawnOrb(Hit.ImpactPoint, 5.f, bHeadshot ? 34.f : 24.f, BloodLin, bHeadshot ? 7.5f : 5.5f, 0.18f, Hit.ImpactNormal * 90.f + FVector(0.f, 0.f, 40.f));
+					}
+				}
 			}
 			else
 			{
-				DrawDebugPoint(World, Hit.ImpactPoint, 6.f, ImpactColor, false, 0.08f, 0);
+				if (ADeadfallGameMode* VfxGM = GetDeadfallGameMode())
+				{
+					if (ADeadfallVfxManager* Vfx = VfxGM->GetVfx())
+					{
+						const FLinearColor SparkLin(ImpactColor);
+						Vfx->SpawnOrb(Hit.ImpactPoint, 3.5f, 12.f, SparkLin, 12.f, 0.10f, Hit.ImpactNormal * 120.f);
+						Vfx->SpawnBeam(Hit.ImpactPoint, Hit.ImpactPoint + Hit.ImpactNormal * FMath::FRandRange(18.f, 36.f), 0.7f, SparkLin, 14.f, 0.08f);
+						Vfx->SpawnFlashLight(Hit.ImpactPoint + Hit.ImpactNormal * 6.f, SparkLin, 180.f, 220.f, 0.06f);
+					}
+				}
 			}
 			break;
 		}
 
-		DrawDebugLine(World, TracerStart, TracerEnd, TracerColor, false, 0.05f, 0, NumPellets > 1 ? 0.8f : 1.4f);
+		if (ADeadfallGameMode* VfxGM = GetDeadfallGameMode())
+		{
+			if (ADeadfallVfxManager* Vfx = VfxGM->GetVfx())
+			{
+				Vfx->SpawnBeam(TracerStart, TracerEnd, NumPellets > 1 ? 0.65f : 1.0f, FLinearColor(TracerColor), 14.0f, 0.055f);
+			}
+		}
 	}
 
 	// ---- Feedback ---------------------------------------------------------
@@ -1561,7 +1583,13 @@ void ADeadfallCharacter::UpdateGrenades(float DeltaSeconds)
 		{
 			Visual->SetActorLocation(NewLocation);
 		}
-		DrawDebugLine(World, OldLocation, NewLocation, FragTrailColor, false, 0.18f, 0, 1.f);
+		if (ADeadfallGameMode* VfxGM = GetDeadfallGameMode())
+		{
+			if (ADeadfallVfxManager* Vfx = VfxGM->GetVfx())
+			{
+				Vfx->SpawnBeam(OldLocation, NewLocation, 1.2f, FLinearColor(FragTrailColor), 9.0f, 0.16f);
+			}
+		}
 	}
 
 	for (const FVector& Blast : Blasts)
@@ -1604,10 +1632,22 @@ void ADeadfallCharacter::ExplodeGrenade(const FVector& Location)
 		Entry.Age = 0.f;
 	}
 
-	DrawDebugSphere(World, Location, FragRadiusCm * 0.28f, 14, BlastOuterColor, false, BlastFlashSeconds, 0, 5.f);
-	DrawDebugSphere(World, Location, FragRadiusCm * 0.5f, 14, BlastInnerColor, false, BlastFlashSeconds * 0.6f, 0, 2.5f);
-
 	ADeadfallGameMode* GM = GetDeadfallGameMode();
+	if (ADeadfallVfxManager* Vfx = GM ? GM->GetVfx() : nullptr)
+	{
+		const FLinearColor FireCore(1.0f, 0.65f, 0.16f, 1.0f);
+		const FLinearColor FireOuter(1.0f, 0.24f, 0.04f, 1.0f);
+		Vfx->SpawnOrb(Location, 25.f, 190.f, FireCore, 18.f, 0.32f, FVector(0.f, 0.f, 70.f));
+		Vfx->SpawnShockwave(Location + FVector(0.f, 0.f, 10.f), 30.f, 340.f, FireOuter, 14.f, 0.36f);
+		Vfx->SpawnFlashLight(Location + FVector(0.f, 0.f, 45.f), FireCore, 4200.f, 1100.f, 0.28f);
+		for (int32 EmberIdx = 0; EmberIdx < 4; ++EmberIdx)
+		{
+			const float Angle = (static_cast<float>(EmberIdx) / 4.f) * 2.f * PI + FMath::FRandRange(-0.4f, 0.4f);
+			const FVector EmberVel(FMath::Cos(Angle) * FMath::FRandRange(220.f, 380.f), FMath::Sin(Angle) * FMath::FRandRange(220.f, 380.f), FMath::FRandRange(180.f, 320.f));
+			Vfx->SpawnOrb(Location, 10.f, 3.f, FireOuter, 14.f, FMath::FRandRange(0.28f, 0.48f), EmberVel);
+		}
+	}
+
 	UDeadfallSoundSynthesizer* Synth = GM ? GM->GetSoundSynth() : nullptr;
 	if (Synth)
 	{

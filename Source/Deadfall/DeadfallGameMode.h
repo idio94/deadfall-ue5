@@ -13,6 +13,8 @@ class ADeadfallBuildPad;
 class ADeadfallCharacter;
 class ADeadfallDefense;
 class ADeadfallPowerCore;
+class ADeadfallStormDirector;
+class ADeadfallVfxManager;
 class ADeadfallZombie;
 class APlayerController;
 class UDeadfallSoundSynthesizer;
@@ -44,6 +46,8 @@ public:
 
 	UDeadfallSoundSynthesizer* GetSoundSynth() const { return SoundSynth; }
 	ADeadfallPowerCore* GetPowerCore() const { return PowerCore; }
+	ADeadfallVfxManager* GetVfx() const { return VfxManager; }
+	ADeadfallStormDirector* GetStormDirector() const { return StormDirector; }
 	const TArray<TObjectPtr<ADeadfallBuildPad>>& GetBuildPads() const { return BuildPads; }
 	const TArray<TWeakObjectPtr<ADeadfallZombie>>& GetActiveZombies() const { return ActiveZombies; }
 
@@ -213,6 +217,12 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<ADeadfallPowerCore> PowerCore;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ADeadfallVfxManager> VfxManager;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ADeadfallStormDirector> StormDirector;
 
 	/** Sorted by PadIndex. */
 	UPROPERTY(Transient)

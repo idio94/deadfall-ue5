@@ -31,6 +31,8 @@
 #include "DeadfallHUD.h"
 #include "DeadfallPowerCore.h"
 #include "DeadfallSoundSynthesizer.h"
+#include "DeadfallStormDirector.h"
+#include "DeadfallVfx.h"
 #include "DeadfallZombie.h"
 
 #include "Algo/Sort.h"
@@ -364,6 +366,32 @@ void ADeadfallGameMode::DiscoverOrSpawnWorldActors()
 	{
 		BuildPads.Add(Pad);
 	}
+
+	// ---- VFX Manager ------------------------------------------------------
+	VfxManager = nullptr;
+	for (TActorIterator<ADeadfallVfxManager> It(World); It; ++It)
+	{
+		VfxManager = *It;
+		break;
+	}
+	if (!VfxManager)
+	{
+		VfxManager = World->SpawnActor<ADeadfallVfxManager>(ADeadfallVfxManager::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);
+		UE_LOG(LogDeadfall, Log, TEXT("No VFX manager in the level: spawned ADeadfallVfxManager"));
+	}
+
+	// ---- Storm Director ---------------------------------------------------
+	StormDirector = nullptr;
+	for (TActorIterator<ADeadfallStormDirector> It(World); It; ++It)
+	{
+		StormDirector = *It;
+		break;
+	}
+	if (!StormDirector)
+	{
+		StormDirector = World->SpawnActor<ADeadfallStormDirector>(ADeadfallStormDirector::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);
+		UE_LOG(LogDeadfall, Log, TEXT("No Storm director in the level: spawned ADeadfallStormDirector"));
+	}
 }
 
 void ADeadfallGameMode::BindPowerCore()
@@ -417,6 +445,11 @@ void ADeadfallGameMode::HandleCoreHit()
 
 void ADeadfallGameMode::ResetRunState()
 {
+	if (VfxManager)
+	{
+		VfxManager->ClearAllEffects();
+	}
+
 	GamePhase = EDeadfallGamePhase::Prep;
 	CurrentWave = 1;
 	PrepTimer = 0.f;

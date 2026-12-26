@@ -43,6 +43,8 @@ public:
 	/** Rate-limited to once every 280 ms across all zombies. */
 	void PlayZombieVocal(EDeadfallZombieType Type, const FVector& Location);
 	void PlayBuyResult(bool bSuccess);
+	/** Rate-limited to once every 5.5 s. Deep rolling storm thunder rumble. */
+	void PlayThunder();
 
 	/** Muting also stops every voice that is currently playing. */
 	void SetMuted(bool bInMuted);

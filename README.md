@@ -99,7 +99,7 @@ deadfall-ue5/
 ├── Deadfall.uproject            Project descriptor (Python + Editor Scripting plugins enabled)
 ├── setup_and_launch.ps1         1-click setup: detect engine → compile → import → launch
 ├── setup_and_launch.bat         Double-click wrapper for the .ps1
-├── Source/Deadfall/             C++ gameplay module (game mode, player, weapons, zombies, defenses, UI)
+├── Source/Deadfall/             C++ gameplay module (game mode, player, weapons, zombies, defenses, VFX, storm, UI)
 ├── Scripts/setup_deadfall.py    Editor Python: Interchange import, shader generation, map assembly
 ├── RawAssets/                   Source art, imported on first run
 │   ├── World/                   Sector 07 shell + hero props (cruiser, MRAP convoy, armory, gantry…)
@@ -115,10 +115,10 @@ deadfall-ue5/
 
 ## Optional AAA+ Upgrades (Fab / Megascans / Niagara)
 
-The project is complete out of the box. These swaps push it further:
+The project is complete out of the box with pooled Lumen-emissive 3D combat VFX (`DeadfallVfx`: bullet tracers, sparks, blood bursts, frag fireballs/shockwaves, sentry lasers, flamer jets, Tesla lightning, Spitter acid), dynamic dusk storm rain/lightning/thunder & animated practical lights (`DeadfallStormDirector`: police strobes, flickering sedan fires with rising embers, sweeping searchlights), and physical boulevard streetlamps, road markings and Jersey barriers. These swaps push it further:
 
 - **Megascans surfaces.** Grab a wet asphalt or cracked concrete surface from **Fab** (Quixel Megascans) and use it in place of the procedural `M_WetAsphalt_Lumen` on the street meshes. Keep roughness low in the puddle areas so Lumen reflections still catch the storm sky.
-- **Niagara FX for Shipping builds.** The turret tracers and explosions use debug-draw style effects, which are stripped from Shipping builds. Replace them with Niagara systems (muzzle flash, tracer ribbons, an explosion burst with light and smoke) before packaging.
+- **Niagara particle polish.** The built-in pooled emissive VFX render in both PIE and Shipping builds with zero external assets. You can optionally layer Niagara smoke/debris emitters on top of explosions and gun muzzles.
 - **Hardware Ray Tracing on RTX Legion GPUs.** Lumen runs in software mode by default so the project works on any DX12 GPU. On an RTX 30/40/50-series card, change one line in `Config/DefaultEngine.ini` and restart the editor:
 
   ```ini

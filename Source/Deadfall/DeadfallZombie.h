@@ -60,9 +60,9 @@ public:
 
 	// ---------------------------------------------------------------- Tuning
 
-	/** Yaw applied to the imported skeletal mesh. -90 suits meshes authored facing +Y; use 0 for +X. */
+	/** Yaw applied to the imported skeletal mesh. Blender +Y-facing zombies import facing UE5 -Y, so +90 yaw aligns them along +X forward. */
 	UPROPERTY(EditAnywhere, Category = "Deadfall|Zombie|Tuning")
-	float MeshYawOffset = -90.f;
+	float MeshYawOffset = 90.f;
 
 	/** Scales the imported mesh so its height matches the archetype capsule, whatever its import units. */
 	UPROPERTY(EditAnywhere, Category = "Deadfall|Zombie|Tuning")
