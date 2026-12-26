@@ -766,6 +766,85 @@ void ADeadfallHUD::DrawCenterReticleAndAlerts(const ADeadfallGameMode& GM, const
 	const float CenterX = ScreenW * 0.5f;
 	const float CenterY = ScreenH * 0.5f;
 
+	// --- M110 sniper scope -----------------------------------------------------------------------
+	// The character hides the rifle above the same 0.62 threshold (its scope glass is opaque).
+	// Drawn first, so the damage vignette, the hitmarker and every panel stay on top of the black surround.
+	const bool bSniperScope = Player && !Player->bIsDead && !GM.IsCommandMenuOpen()
+		&& Player->GetCurrentWeaponConfig().Id == EDeadfallWeaponId::M110
+		&& Player->GetAdsAlpha() > 0.62f;
+	if (bSniperScope)
+	{
+		const FLinearColor ScopeBlack(0.f, 0.f, 0.f, 1.f);
+		const float ScopeRadius = FMath::FloorToFloat(FMath::Min(ScreenH * 0.46f, ScreenW * 0.48f));
+		const float ScopeLeft = CenterX - ScopeRadius;
+		const float ScopeRight = CenterX + ScopeRadius;
+		const float ScopeTop = CenterY - ScopeRadius;
+		const float ScopeBottom = CenterY + ScopeRadius;
+
+		// Four bars around the square that encloses the aperture.
+		DrawRectFilled(0.f, 0.f, ScreenW, ScopeTop, ScopeBlack);
+		DrawRectFilled(0.f, ScopeBottom, ScreenW, ScreenH - ScopeBottom, ScopeBlack);
+		DrawRectFilled(0.f, ScopeTop, ScopeLeft, 2.f * ScopeRadius, ScopeBlack);
+		DrawRectFilled(ScopeRight, ScopeTop, ScreenW - ScopeRight, 2.f * ScopeRadius, ScopeBlack);
+
+		// Corner strips turn the square into a circle.
+		const float ScopeRowStep = FMath::Max(2.f, FMath::RoundToFloat(2.f * Scale));
+		for (float ScopeRow = -ScopeRadius; ScopeRow < ScopeRadius; ScopeRow += ScopeRowStep)
+		{
+			const float ScopeRowH = FMath::Min(ScopeRowStep, ScopeRadius - ScopeRow);
+			const float ScopeSampleY = ScopeRow + ScopeRowH * 0.5f;
+			const float ScopeInside = ScopeRadius * ScopeRadius - ScopeSampleY * ScopeSampleY;
+			const float ScopeHalfW = ScopeInside > 0.f ? FMath::Sqrt(ScopeInside) : 0.f;
+			const float ScopeCornerW = ScopeRadius - ScopeHalfW;
+
+			DrawRectFilled(ScopeLeft, CenterY + ScopeRow, ScopeCornerW, ScopeRowH, ScopeBlack);
+			DrawRectFilled(CenterX + ScopeHalfW, CenterY + ScopeRow, ScopeCornerW, ScopeRowH, ScopeBlack);
+		}
+
+		// Rim: a solid ring over the strip edges, then two softer ones for the tube shadow.
+		DeadfallHudPrivate::Ring(Canvas, CenterX, CenterY, ScopeRadius - 1.f * Scale, 96, ScopeBlack, 5.f * Scale);
+		DeadfallHudPrivate::Ring(Canvas, CenterX, CenterY, ScopeRadius - 7.f * Scale, 96, FLinearColor(0.f, 0.f, 0.f, 0.45f), 7.f * Scale);
+		DeadfallHudPrivate::Ring(Canvas, CenterX, CenterY, ScopeRadius - 16.f * Scale, 96, FLinearColor(0.f, 0.f, 0.f, 0.20f), 10.f * Scale);
+
+		// Reticle: hairlines across the aperture, heavy posts from the rim.
+		const FLinearColor ReticleInk(0.f, 0.f, 0.f, 0.92f);
+		const float HairT = FMath::Max(1.f, FMath::RoundToFloat(Scale));
+		const float PostT = FMath::Max(3.f, FMath::RoundToFloat(4.f * Scale));
+		const float PostInner = ScopeRadius * 0.42f;
+		const float PostLen = ScopeRadius - PostInner;
+
+		DrawRectFilled(ScopeLeft, CenterY - HairT * 0.5f, 2.f * ScopeRadius, HairT, ReticleInk);
+		DrawRectFilled(CenterX - HairT * 0.5f, ScopeTop, HairT, 2.f * ScopeRadius, ReticleInk);
+
+		DrawRectFilled(ScopeLeft, CenterY - PostT * 0.5f, PostLen, PostT, ReticleInk);
+		DrawRectFilled(CenterX + PostInner, CenterY - PostT * 0.5f, PostLen, PostT, ReticleInk);
+		DrawRectFilled(CenterX - PostT * 0.5f, ScopeTop, PostT, PostLen, ReticleInk);
+		DrawRectFilled(CenterX - PostT * 0.5f, CenterY + PostInner, PostT, PostLen, ReticleInk);
+
+		// Four dots per arm, with a fine half-step tick between them.
+		const float DotSpacing = ScopeRadius * 0.08f;
+		const float DotRadius = FMath::Max(2.f, 2.5f * Scale);
+		const float TickHalfLen = FMath::Max(2.f, 3.f * Scale);
+		for (int32 DotIndex = 1; DotIndex <= 4; ++DotIndex)
+		{
+			const float DotOffset = DotSpacing * static_cast<float>(DotIndex);
+			DeadfallHudPrivate::NGon(Canvas, CenterX - DotOffset, CenterY, DotRadius, 12, ReticleInk);
+			DeadfallHudPrivate::NGon(Canvas, CenterX + DotOffset, CenterY, DotRadius, 12, ReticleInk);
+			DeadfallHudPrivate::NGon(Canvas, CenterX, CenterY - DotOffset, DotRadius, 12, ReticleInk);
+			DeadfallHudPrivate::NGon(Canvas, CenterX, CenterY + DotOffset, DotRadius, 12, ReticleInk);
+
+			const float TickOffset = DotOffset - DotSpacing * 0.5f;
+			DrawRectFilled(CenterX - TickOffset - HairT * 0.5f, CenterY - TickHalfLen, HairT, 2.f * TickHalfLen, ReticleInk);
+			DrawRectFilled(CenterX + TickOffset - HairT * 0.5f, CenterY - TickHalfLen, HairT, 2.f * TickHalfLen, ReticleInk);
+			DrawRectFilled(CenterX - TickHalfLen, CenterY - TickOffset - HairT * 0.5f, 2.f * TickHalfLen, HairT, ReticleInk);
+			DrawRectFilled(CenterX - TickHalfLen, CenterY + TickOffset - HairT * 0.5f, 2.f * TickHalfLen, HairT, ReticleInk);
+		}
+
+		// Illuminated aiming point.
+		DeadfallHudPrivate::NGon(Canvas, CenterX, CenterY, FMath::Max(3.f, 4.5f * Scale), 12, FLinearColor(1.0f, 0.30f, 0.10f, 0.28f));
+		DeadfallHudPrivate::NGon(Canvas, CenterX, CenterY, FMath::Max(1.5f, 1.8f * Scale), 12, FLinearColor(1.0f, 0.16f, 0.14f, 0.95f));
+	}
+
 	// --- Damage vignette -------------------------------------------------------------------------
 	float Vignette = FMath::Clamp(GM.GetDamageFlash(), 0.f, 1.f);
 	if (Player && !Player->bIsDead && Player->MaxHealth > 0.f)
@@ -796,7 +875,8 @@ void ADeadfallHUD::DrawCenterReticleAndAlerts(const ADeadfallGameMode& GM, const
 	const bool bCanAim = Player && !Player->bIsDead && !bMenuOpen;
 
 	// --- Crosshair -------------------------------------------------------------------------------
-	if (bCanAim)
+	// Skipped inside the M110 scope, which has its own reticle (drawn above).
+	if (bCanAim && !bSniperScope)
 	{
 		float FovDeg = 90.f;
 		if (const APlayerController* PC = GetOwningPlayerController())
@@ -847,8 +927,22 @@ void ADeadfallHUD::DrawCenterReticleAndAlerts(const ADeadfallGameMode& GM, const
 		Tick(CenterX - HalfThick, CenterY - Gap - Len, Thick, Len);
 		Tick(CenterX - HalfThick, CenterY + Gap, Thick, Len);
 
-		// Center dot.
-		Tick(CenterX - HalfThick, CenterY - HalfThick, Thick, Thick);
+		// Center dot. Aiming through the translucent lens of an optic swaps it for a red dot.
+		const EDeadfallWeaponId ReticleWeaponId = Player->GetCurrentWeaponConfig().Id;
+		const bool bOpticDot = Player->bIsAds
+			&& (ReticleWeaponId == EDeadfallWeaponId::MK18 || ReticleWeaponId == EDeadfallWeaponId::MP7 || ReticleWeaponId == EDeadfallWeaponId::M249);
+		if (bOpticDot)
+		{
+			const float OpticBlend = Player->GetAdsAlpha();
+			const float OpticDotSize = FMath::Max(2.f, FMath::RoundToFloat(3.f * Scale));
+			const float OpticGlowSize = OpticDotSize + FMath::Max(2.f, FMath::RoundToFloat(2.f * Scale));
+			DrawRectFilled(CenterX - OpticGlowSize * 0.5f, CenterY - OpticGlowSize * 0.5f, OpticGlowSize, OpticGlowSize, FLinearColor(1.0f, 0.16f, 0.14f, 0.22f * OpticBlend));
+			DrawRectFilled(CenterX - OpticDotSize * 0.5f, CenterY - OpticDotSize * 0.5f, OpticDotSize, OpticDotSize, FLinearColor(1.0f, 0.16f, 0.14f, 0.85f * OpticBlend));
+		}
+		else
+		{
+			Tick(CenterX - HalfThick, CenterY - HalfThick, Thick, Thick);
+		}
 
 		// Pellet weapons also show the spread circle.
 		if (Player->GetCurrentWeaponConfig().Pellets > 1)

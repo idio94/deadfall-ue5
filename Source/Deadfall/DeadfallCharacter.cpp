@@ -53,7 +53,6 @@ namespace DeadfallCharacterPrivate
 
 	// Relative to the camera (X forward, Y right, Z up).
 	const FVector WeaponHipOffset(34.f, 18.f, -15.f);
-	const FVector WeaponAdsOffset(28.f, 0.f, -8.f);
 	const FVector MuzzleLightOffset(85.f, 10.f, -6.f);
 	const FVector FlashlightOffset(16.f, 14.f, -9.f);
 	const FVector TracerLocalOffset(46.f, 0.f, 3.f);
@@ -166,6 +165,25 @@ namespace DeadfallCharacterPrivate
 		case EDeadfallWeaponId::M249: return 0.78f;
 		case EDeadfallWeaponId::M110: return 0.45f;
 		default:                      return 0.8f;
+		}
+	}
+
+	/**
+	 * View-model pivot while aiming, relative to the camera (X forward, Y right, Z up).
+	 * Z is minus the height of the sight / optic centre measured on each weapon mesh, so the sight line
+	 * lands on the middle of the screen. Every sight sits on the mesh centre line, hence Y = 0.
+	 */
+	FVector GetWeaponAdsOffset(EDeadfallWeaponId Id)
+	{
+		switch (Id)
+		{
+		case EDeadfallWeaponId::M9:   return FVector(28.f, 0.f, -5.2f);  // Gun_Tritium centre Z = +5.2 cm
+		case EDeadfallWeaponId::MP7:  return FVector(26.f, 0.f, -9.8f);  // Gun_Lens centre Z = +9.8 cm
+		case EDeadfallWeaponId::MK18: return FVector(28.f, 0.f, -11.5f); // Gun_Lens centre Z = +11.5 cm
+		case EDeadfallWeaponId::M870: return FVector(30.f, 0.f, -7.4f);  // Gun_Tritium centre Z = +7.4 cm
+		case EDeadfallWeaponId::M249: return FVector(28.f, 0.f, -12.2f); // Gun_Lens centre Z = +12.2 cm
+		case EDeadfallWeaponId::M110: return FVector(28.f, 0.f, -11.8f); // Gun_GlassDark scope centre Z = +11.8 cm
+		default:                      return FVector(28.f, 0.f, -10.f);
 		}
 	}
 
@@ -686,17 +704,48 @@ void ADeadfallCharacter::OnCrouchReleased()
 
 void ADeadfallCharacter::Tick(float DeltaSeconds)
 {
+	using namespace DeadfallCharacterPrivate;
+
 	Super::Tick(DeltaSeconds);
 
 	ADeadfallGameMode* GM = GetDeadfallGameMode();
 	APlayerController* PC = Cast<APlayerController>(GetController());
 
 	const bool bCanAct = PC != nullptr && !IsGameplayBlocked();
-	if (!bCanAct)
+	if (bCanAct && PC)
+	{
+		// The mouse buttons are polled every frame, like WASD: the held state can never get stuck when a
+		// press or release event is dropped (PIE focus changes, the command menu closing mid-click).
+		bAdsHeld = PC->IsInputKeyDown(EKeys::RightMouseButton);
+
+		const bool bPolledFire = PC->IsInputKeyDown(EKeys::LeftMouseButton);
+		bFireHeld = bPolledFire;
+		if (bPolledFire && !bPrevPolledFireDown)
+		{
+			// Press edge: queue a semi-auto shot even if the BindKey press event never arrived.
+			// OnFirePressed does the same, which also covers taps shorter than one frame.
+			bDryFireNotified = false;
+			SemiShotBuffer = SemiBufferSeconds;
+		}
+		bPrevPolledFireDown = bPolledFire;
+
+		static bool bLoggedAdsOnce = false;
+		if (bAdsHeld && !bLoggedAdsOnce)
+		{
+			bLoggedAdsOnce = true;
+			UE_LOG(LogDeadfall, Log, TEXT("ADeadfallCharacter: first ADS with %s - AdsOffset=(%s) FovScale=%.2f"),
+				*GetCurrentWeaponConfig().Name.ToString(),
+				*GetWeaponAdsOffset(CurrentWeaponId).ToString(),
+				GetAdsFovScale(CurrentWeaponId));
+		}
+	}
+	else
 	{
 		// Never keep firing or aiming behind a menu or a game-over screen.
+		// Track the physical button state so closing the menu mid-click does not fire a stray shot.
 		bFireHeld = false;
 		bAdsHeld = false;
+		bPrevPolledFireDown = PC != nullptr && PC->IsInputKeyDown(EKeys::LeftMouseButton);
 		SemiShotBuffer = 0.f;
 	}
 
@@ -914,7 +963,7 @@ void ADeadfallCharacter::UpdateViewModel(float DeltaSeconds)
 	const float ReloadAlpha = bIsReloading ? FMath::Sin(UE_PI * ReloadProgress) : 0.f;
 	const float EquipAlpha = FMath::Clamp(EquipTimer / EquipSeconds, 0.f, 1.f);
 
-	FVector PivotLocation = FMath::Lerp(WeaponHipOffset, WeaponAdsOffset, AdsAlpha);
+	FVector PivotLocation = FMath::Lerp(WeaponHipOffset, GetWeaponAdsOffset(CurrentWeaponId), AdsAlpha);
 	PivotLocation += FVector(-6.f * WeaponKick, 0.f, 0.8f * WeaponKick);
 	PivotLocation += FVector(0.f, FMath::Sin(BobTime) * BobAmp, FMath::Cos(BobTime * 2.f) * BobAmp * 0.5f + Breath);
 	PivotLocation += FVector(-3.f, 2.f, -13.f) * ReloadAlpha;
@@ -927,6 +976,11 @@ void ADeadfallCharacter::UpdateViewModel(float DeltaSeconds)
 		18.f * ReloadAlpha);
 
 	WeaponPivot->SetRelativeLocationAndRotation(PivotLocation, PivotRotation);
+
+	// The M110 scope glass is opaque, so the rifle is hidden once the eye is in the scope and the HUD
+	// draws the scope picture instead (ADeadfallHUD uses the same 0.62 threshold).
+	const bool bHideForScope = (CurrentWeaponId == EDeadfallWeaponId::M110 && AdsAlpha > 0.62f);
+	WeaponMesh->SetVisibility(!bIsDead && !bHideForScope);
 
 	// ---- Muzzle flash decay -----------------------------------------------
 	if (MuzzleFlashRemaining > 0.f)
@@ -1088,7 +1142,7 @@ void ADeadfallCharacter::FireShot(const FDeadfallWeaponConfig& Cfg)
 	const FRotator AimRotation = GetAimRotation();
 	const FVector AimDir = AimRotation.Vector();
 	const FVector Start = FirstPersonCamera->GetComponentLocation();
-	const FVector TracerStart = Start + AimRotation.RotateVector(FMath::Lerp(WeaponHipOffset, WeaponAdsOffset, AdsAlpha) + TracerLocalOffset);
+	const FVector TracerStart = Start + AimRotation.RotateVector(FMath::Lerp(WeaponHipOffset, GetWeaponAdsOffset(CurrentWeaponId), AdsAlpha) + TracerLocalOffset);
 
 	const float HalfAngleRad = FMath::DegreesToRadians(FMath::Max(CurrentSpreadDeg, 0.f));
 	const FString WeaponName = Cfg.Name.ToString();
@@ -1836,6 +1890,7 @@ void ADeadfallCharacter::Die()
 	bIsSprinting = false;
 	bFireHeld = false;
 	bAdsHeld = false;
+	bPrevPolledFireDown = false;
 	CancelReload();
 	WeaponMesh->SetVisibility(false);
 
@@ -1897,6 +1952,7 @@ void ADeadfallCharacter::ResetPlayer()
 	bIsSprinting = false;
 	bFireHeld = false;
 	bAdsHeld = false;
+	bPrevPolledFireDown = false;
 	bDryFireNotified = false;
 	bStaminaExhausted = false;
 

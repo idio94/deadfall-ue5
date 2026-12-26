@@ -108,6 +108,9 @@ public:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Deadfall|Player")
 	bool bIsAds = false;
 
+	/** 0..1 blend between the hipfire and the ADS pose. Drives the scope overlay and the optic dot on the HUD. */
+	float GetAdsAlpha() const { return AdsAlpha; }
+
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Deadfall|Player")
 	bool bIsSprinting = false;
 
@@ -309,6 +312,8 @@ private:
 
 	bool bFireHeld = false;
 	bool bAdsHeld = false;
+	/** Left mouse button state polled on the previous Tick: the press edge queues a semi-auto shot. */
+	bool bPrevPolledFireDown = false;
 	bool bDryFireNotified = false;
 	bool bStaminaExhausted = false;
 	bool bLookScalesCalibrated = false;
