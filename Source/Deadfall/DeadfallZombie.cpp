@@ -9,6 +9,7 @@
 #include "DeadfallSoundSynthesizer.h"
 
 #include "Animation/AnimSequence.h"
+#include "AssetRegistry/AssetRegistryModule.h"
 #include "CollisionQueryParams.h"
 #include "CollisionShape.h"
 #include "Components/CapsuleComponent.h"
@@ -29,6 +30,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Math/RotationMatrix.h"
 #include "Misc/PackageName.h"
+#include "Modules/ModuleManager.h"
 #include "UObject/ConstructorHelpers.h"
 #include "UObject/Package.h"
 
@@ -231,10 +233,10 @@ namespace DeadfallZombiePrivate
 		return FVector(FMath::Cos(YawRad), FMath::Sin(YawRad), 0.f);
 	}
 
-	/** SK_Zombie_<Type>, by exact path and then by name anywhere under the zombie folder. */
+	/** SK_Zombie_<Type>, checking its dedicated subfolder first, then anywhere under /Game/Deadfall/Zombies. */
 	USkeletalMesh* LoadZombieMesh(EDeadfallZombieType Type)
 	{
-		const FString Folder(ZombieAssetFolder);
+		const FString RootFolder(ZombieAssetFolder);
 
 		// The Alpha has no art of its own: it is an oversized Brute unless a dedicated mesh shows up.
 		TArray<FString, TInlineAllocator<2>> Names;
@@ -247,13 +249,17 @@ namespace DeadfallZombiePrivate
 		for (const FString& ShortName : Names)
 		{
 			const FString AssetName = FString::Printf(TEXT("SK_Zombie_%s"), *ShortName);
-			if (USkeletalMesh* Found = DeadfallAssets::LoadSkeletalMesh(Folder + TEXT("/") + AssetName, Folder, AssetName))
+			const FString SubFolder = RootFolder + TEXT("/") + ShortName;
+
+			if (USkeletalMesh* Found = DeadfallAssets::LoadSkeletalMesh(SubFolder + TEXT("/") + AssetName, SubFolder, AssetName))
 			{
 				return Found;
 			}
-
-			// The importer may have named the mesh after a node inside the source file.
-			if (USkeletalMesh* Found = DeadfallAssets::LoadSkeletalMesh(FString(), Folder, ShortName))
+			if (USkeletalMesh* Found = DeadfallAssets::LoadSkeletalMesh(RootFolder + TEXT("/") + AssetName, RootFolder, AssetName))
+			{
+				return Found;
+			}
+			if (USkeletalMesh* Found = DeadfallAssets::LoadSkeletalMesh(FString(), RootFolder, ShortName))
 			{
 				return Found;
 			}
@@ -263,56 +269,101 @@ namespace DeadfallZombiePrivate
 	}
 
 	/**
-	 * A sequence is usable when it was authored for this mesh's skeleton and its name still mentions
-	 * the gait once the archetype name is removed ("Walker" contains "Walk", "Runner" contains "Run").
+	 * Queries ALL UAnimSequence assets in the mesh's own folder (and /Game/Deadfall/Zombies recursively),
+	 * filters strictly by matching Skeleton FIRST (so Walker/Runner/Spitter/Brute never steal each other's
+	 * clips), and picks Run / Walk (with Idle as a last resort).
 	 */
-	bool IsUsableLocomotionAnim(const UAnimSequence* Anim, const USkeletalMesh* ForMesh, const FString& TypeName, const FString& Gait)
-	{
-		if (!Anim || !ForMesh || Anim->GetSkeleton() != ForMesh->GetSkeleton())
-		{
-			return false;
-		}
-
-		const FString Stripped = Anim->GetName().Replace(*TypeName, TEXT(""), ESearchCase::IgnoreCase);
-		return Stripped.Contains(Gait, ESearchCase::IgnoreCase);
-	}
-
-	/** Looks next to the mesh first, then anywhere under the zombie folder. */
 	UAnimSequence* FindLocomotionAnim(const USkeletalMesh* ForMesh, const FString& TypeName, bool bPreferRun)
 	{
-		if (!ForMesh)
+		if (!ForMesh || !ForMesh->GetSkeleton())
 		{
 			return nullptr;
 		}
+
+		const USkeleton* TargetSkeleton = ForMesh->GetSkeleton();
+		IAssetRegistry& AssetRegistry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
 
 		TArray<FString, TInlineAllocator<2>> Folders;
 		Folders.Add(FPackageName::GetLongPackagePath(ForMesh->GetOutermost()->GetName()));
 		Folders.AddUnique(FString(ZombieAssetFolder));
 
-		const FString Gaits[2] =
+		const FString Preferred[3] =
 		{
 			FString(bPreferRun ? TEXT("Run") : TEXT("Walk")),
-			FString(bPreferRun ? TEXT("Walk") : TEXT("Run"))
+			FString(bPreferRun ? TEXT("Walk") : TEXT("Run")),
+			FString(TEXT("Idle"))
 		};
 
-		for (const FString& Gait : Gaits)
+		for (const FString& Folder : Folders)
 		{
-			const FString Hints[3] =
-			{
-				TypeName + TEXT("_") + Gait,
-				Gait,
-				Gait + TEXT("_")
-			};
+#if WITH_EDITOR
+			const TArray<FString> ScanPaths = { Folder };
+			AssetRegistry.ScanPathsSynchronous(ScanPaths);
+#endif
+			FARFilter Filter;
+			Filter.PackagePaths.Add(FName(*Folder));
+			Filter.ClassPaths.Add(UAnimSequence::StaticClass()->GetClassPathName());
+			Filter.bRecursivePaths = true;
+			Filter.bRecursiveClasses = true;
 
-			for (const FString& Folder : Folders)
+			TArray<FAssetData> Candidates;
+			AssetRegistry.GetAssets(Filter, Candidates);
+
+			TArray<UAnimSequence*> MatchingSkeleton;
+			for (const FAssetData& Data : Candidates)
 			{
-				for (const FString& Hint : Hints)
+				UAnimSequence* Seq = Cast<UAnimSequence>(Data.GetAsset());
+				if (Seq && Seq->GetSkeleton() == TargetSkeleton)
 				{
-					UAnimSequence* Candidate = DeadfallAssets::LoadAnimSequence(Folder, Hint);
-					if (IsUsableLocomotionAnim(Candidate, ForMesh, TypeName, Gait))
+					MatchingSkeleton.Add(Seq);
+				}
+			}
+
+			for (const FString& Gait : Preferred)
+			{
+				UAnimSequence* Best = nullptr;
+				int32 BestScore = -1;
+				for (UAnimSequence* Seq : MatchingSkeleton)
+				{
+					// Strip the type name so "Walker" does not falsely match "Walk" and "Runner" does not match "Run".
+					const FString RawName = Seq->GetName();
+					const FString Stripped = RawName.Replace(*TypeName, TEXT(""), ESearchCase::IgnoreCase);
+					if (Stripped.Contains(TEXT("TPose"), ESearchCase::IgnoreCase) || Stripped.Contains(TEXT("T_Pose"), ESearchCase::IgnoreCase))
 					{
-						return Candidate;
+						continue;
 					}
+					if (!Stripped.Contains(Gait, ESearchCase::IgnoreCase))
+					{
+						continue;
+					}
+
+					int32 Score = 10;
+					if (RawName.Contains(TypeName, ESearchCase::IgnoreCase))
+					{
+						Score += 20;
+					}
+					if (RawName.Equals(Gait, ESearchCase::IgnoreCase) || RawName.EndsWith(TEXT("_") + Gait, ESearchCase::IgnoreCase))
+					{
+						Score += 10;
+					}
+					if (Score > BestScore)
+					{
+						BestScore = Score;
+						Best = Seq;
+					}
+				}
+				if (Best)
+				{
+					return Best;
+				}
+			}
+
+			// Fallback: any non-TPose sequence sharing this exact skeleton.
+			for (UAnimSequence* Seq : MatchingSkeleton)
+			{
+				if (!Seq->GetName().Contains(TEXT("TPose"), ESearchCase::IgnoreCase))
+				{
+					return Seq;
 				}
 			}
 		}
@@ -603,12 +654,17 @@ void ADeadfallZombie::SetupVisuals()
 	LocomotionAnim = FindLocomotionAnim(BodyAsset, FString(GetZombieArchetype(ZombieType).AssetName), bPreferRun);
 	if (LocomotionAnim)
 	{
+		Body->SetAnimationMode(EAnimationMode::AnimationSingleNode);
 		Body->PlayAnimation(LocomotionAnim, /*bLooping=*/ true);
 		Body->SetPlayRate(1.f);
+		Body->Play(/*bLooping=*/ true);
+		UE_LOG(LogDeadfall, Log, TEXT("ADeadfallZombie: %s using mesh '%s' + anim '%s'"),
+			*GetDisplayName(), *BodyAsset->GetName(), *LocomotionAnim->GetName());
 	}
 	else
 	{
-		UE_LOG(LogDeadfall, Verbose, TEXT("ADeadfallZombie: no Walk/Run sequence for '%s', staying in the reference pose."), *BodyAsset->GetName());
+		UE_LOG(LogDeadfall, Warning, TEXT("ADeadfallZombie: no compatible Walk/Run/Idle sequence found for '%s' (skeleton '%s')"),
+			*BodyAsset->GetName(), BodyAsset->GetSkeleton() ? *BodyAsset->GetSkeleton()->GetName() : TEXT("null"));
 	}
 }
 

@@ -1,11 +1,12 @@
 """DEADFALL one-shot project setup (UE 5.4 - 5.9, run inside the editor).
 
-  1. Imports RawAssets/ into /Game/Deadfall/
-  2. Builds the hero Lumen PBR materials
-  3. Builds and saves /Game/Deadfall/Maps/Sector07_Main
+  1. Wipes stale colliding assets from earlier runs and imports RawAssets/ into /Game/Deadfall/
+     using AssetImportTask + InterchangePipelineStackOverride (each zombie gets its own subfolder).
+  2. Builds the hero Lumen PBR materials (M_WetAsphalt_Lumen, M_Hologram_*, M_Emissive_Glow, etc.).
+  3. Builds and saves /Game/Deadfall/Maps/Sector07_Main with calibrated dusk storm Lumen lighting.
 
-Idempotent: re-running replaces assets and rebuilds the map from scratch.
-Run via: Tools > Execute Python Script, or  -ExecutePythonScript=Scripts/setup_deadfall.py
+Idempotent: re-running cleanly replaces assets and rebuilds the map from scratch.
+Run via: setup_and_launch.bat -ForceImport  OR  -ExecutePythonScript=Scripts/setup_deadfall.py
 """
 
 import os
@@ -18,6 +19,9 @@ GAME_ROOT = "/Game/Deadfall"
 MAT_DIR = GAME_ROOT + "/Materials"
 TEX_DIR = GAME_ROOT + "/Textures"
 WORLD_DIR = GAME_ROOT + "/World"
+DEF_DIR = GAME_ROOT + "/Defenses"
+WEAP_DIR = GAME_ROOT + "/Weapons"
+ZOMBIE_DIR = GAME_ROOT + "/Zombies"
 MAP_PATH = GAME_ROOT + "/Maps/Sector07_Main"
 
 EAL = unreal.EditorAssetLibrary
@@ -64,10 +68,6 @@ def _subsystem(class_name):
         return None
 
 
-def get_asset_subsystem():
-    return _subsystem("EditorAssetSubsystem")
-
-
 def get_actor_subsystem():
     return _subsystem("EditorActorSubsystem")
 
@@ -103,24 +103,46 @@ def color(r, g, b, a=1.0):
     return unreal.LinearColor(r, g, b, a)
 
 
+def clean_stale_folder(pkg_path):
+    """Delete an existing content folder so stale colliding node-named assets cannot linger."""
+    try:
+        if EAL.does_directory_exist(pkg_path):
+            EAL.delete_directory(pkg_path)
+            log_info("Cleaned stale folder {}".format(pkg_path))
+    except Exception as exc:
+        log_warn("Could not delete stale folder {}: {}".format(pkg_path, exc))
+
+
 # --------------------------------------------------------------------------
 # 2. Batch import RawAssets/ -> /Game/Deadfall/
 # --------------------------------------------------------------------------
 
-# (RawAssets subfolder, file names, skeletal?)
-MESH_IMPORTS = [
-    ("World", ["sector07_shell.glb", "hero_police_cruiser.glb", "hero_mrap_convoy.glb",
-               "hero_burnt_sedan.glb", "hero_armory_station.glb", "hero_traffic_gantry.glb"], False),
-    ("Defenses", ["SM_Barricade_Full.glb", "SM_Flamer_Base.glb", "SM_Flamer_Head.glb",
-                  "SM_PowerCore_Base.glb", "SM_PowerCore_Rotor.glb", "SM_Sentry_Base.glb",
-                  "SM_Sentry_Head.glb", "SM_Tesla_Full.glb"], False),
-    ("Weapons", ["SM_FPS_M9.glb", "SM_FPS_MP7.glb", "SM_FPS_MK18.glb",
-                 "SM_FPS_M870.glb", "SM_FPS_M249.glb", "SM_FPS_M110.glb"], False),
-    ("Zombies", ["SK_Zombie_Walker.glb", "SK_Zombie_Runner.glb",
-                 "SK_Zombie_Spitter.glb", "SK_Zombie_Brute.glb"], True),
+# (RawAssets subfolder, destination content folder, file names, skeletal?)
+STATIC_IMPORTS = [
+    ("World", WORLD_DIR, [
+        "sector07_shell.glb", "hero_police_cruiser.glb", "hero_mrap_convoy.glb",
+        "hero_burnt_sedan.glb", "hero_armory_station.glb", "hero_traffic_gantry.glb",
+    ]),
+    ("Defenses", DEF_DIR, [
+        "SM_Barricade_Full.glb", "SM_Flamer_Base.glb", "SM_Flamer_Head.glb",
+        "SM_PowerCore_Base.glb", "SM_PowerCore_Rotor.glb", "SM_Sentry_Base.glb",
+        "SM_Sentry_Head.glb", "SM_Tesla_Full.glb",
+    ]),
+    ("Weapons", WEAP_DIR, [
+        "SM_FPS_M9.glb", "SM_FPS_MP7.glb", "SM_FPS_MK18.glb",
+        "SM_FPS_M870.glb", "SM_FPS_M249.glb", "SM_FPS_M110.glb",
+    ]),
 ]
 
-# file name -> sRGB flag (colour maps True; data maps and HDRIs False)
+# Each zombie gets its own isolated subfolder so skeletons & Walk/Run/Idle clips never collide.
+ZOMBIE_IMPORTS = [
+    ("SK_Zombie_Walker.glb",  ZOMBIE_DIR + "/Walker"),
+    ("SK_Zombie_Runner.glb",  ZOMBIE_DIR + "/Runner"),
+    ("SK_Zombie_Spitter.glb", ZOMBIE_DIR + "/Spitter"),
+    ("SK_Zombie_Brute.glb",   ZOMBIE_DIR + "/Brute"),
+]
+
+# file name -> sRGB flag (color maps True; data maps and HDRIs False)
 TEXTURE_IMPORTS = {
     "asphalt.jpg": True, "brick.jpg": True, "concrete.jpg": True,
     "gunmetal.jpg": True, "rust_metal.jpg": True,
@@ -129,79 +151,152 @@ TEXTURE_IMPORTS = {
 }
 
 
-def _skeletal_pipeline():
-    """Interchange pipeline with skeletal meshes + animations explicitly enabled."""
-    pipeline = unreal.InterchangeGenericAssetsPipeline()
-    mesh = try_get_prop(pipeline, "mesh_pipeline")
-    anim = try_get_prop(pipeline, "animation_pipeline")
-    if mesh:
-        try_set_prop(mesh, "import_skeletal_meshes", True)
-    if anim:
-        try_set_prop(anim, "import_animations", True)
-    return pipeline
+def _make_interchange_override(skeletal=False):
+    """Build an InterchangePipelineStackOverride (UE 5.4-5.9) for clean glTF import."""
+    pipeline_cls = getattr(unreal, "InterchangeGenericAssetsPipeline", None)
+    override_cls = getattr(unreal, "InterchangePipelineStackOverride", None)
+    if pipeline_cls is None:
+        return None, None
 
+    pipeline = pipeline_cls()
+    mesh_p = try_get_prop(pipeline, "mesh_pipeline")
+    anim_p = try_get_prop(pipeline, "animation_pipeline")
+    mat_p = try_get_prop(pipeline, "material_pipeline")
 
-def _import_interchange(src, dest, skeletal):
-    manager = unreal.InterchangeManager.get_interchange_manager_scripted()
-    source = unreal.InterchangeManager.create_source_data(src)
-    params = unreal.ImportAssetParameters()
-    try_set_prop(params, "is_automated", True)
-    try_set_prop(params, "replace_existing", True)
-    if skeletal:
+    if mesh_p:
+        if skeletal:
+            try_set_prop(mesh_p, "import_skeletal_meshes", True)
+            try_set_prop(mesh_p, "import_static_meshes", False)
+            try_set_prop(mesh_p, "combine_skeletal_meshes", True)
+        else:
+            try_set_prop(mesh_p, "combine_static_meshes", True)
+            try_set_prop(mesh_p, "import_static_meshes", True)
+            try_set_prop(mesh_p, "build_nanite", False)
+            try_set_prop(mesh_p, "generate_lightmap_u_vs", False)
+    if anim_p:
+        try_set_prop(anim_p, "import_animations", bool(skeletal))
+    if mat_p:
+        try_set_prop(mat_p, "import_materials", True)
+        try_set_prop(mat_p, "import_textures", True)
+
+    if override_cls is not None:
         try:
-            pipeline = _skeletal_pipeline()
-            try:  # 5.4+: array of soft object paths
-                params.override_pipelines.append(unreal.SoftObjectPath(pipeline.get_path_name()))
-            except Exception:  # older: array of objects
-                params.override_pipelines.append(pipeline)
-        except Exception as exc:
-            log_warn("Skeletal pipeline override unavailable, using defaults: {}".format(exc))
-    return bool(manager.import_asset(dest, source, params))
+            stack = override_cls()
+            stack.add_pipeline(pipeline)
+            return stack, pipeline
+        except Exception:
+            pass
+    return None, pipeline
 
 
-def _import_legacy(src, dest):
+def _import_task(src, dest, skeletal=False, use_override=True):
+    """Import one file via AssetImportTask (preferred UE 5.4-5.9 path for automated Python)."""
     task = unreal.AssetImportTask()
     task.set_editor_property("filename", src)
     task.set_editor_property("destination_path", dest)
     task.set_editor_property("destination_name", os.path.splitext(os.path.basename(src))[0])
     task.set_editor_property("automated", True)
     task.set_editor_property("replace_existing", True)
+    task.set_editor_property("replace_existing_settings", True)
     task.set_editor_property("save", True)
+
+    if use_override and src.lower().endswith(".glb"):
+        stack, _ = _make_interchange_override(skeletal=skeletal)
+        if stack is not None:
+            try_set_prop(task, "options", stack)
+
     unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
-    return bool(try_get_prop(task, "imported_object_paths"))
+    paths = try_get_prop(task, "imported_object_paths") or []
+    return list(paths)
 
 
 def import_file(src, dest, skeletal=False):
-    """Import one file: Interchange first, AssetImportTask as fallback."""
+    """Import one file: AssetImportTask+InterchangeStackOverride, then plain AssetImportTask."""
     if not os.path.isfile(src):
         log_warn("Missing source file, skipped: {}".format(src))
         return False
+
+    ensure_dir(dest)
+    name = os.path.basename(src)
+
+    for use_override in (True, False):
+        try:
+            paths = _import_task(src, dest, skeletal=skeletal, use_override=use_override)
+            if paths:
+                mode = "Interchange" if use_override else "Default"
+                log_info("Imported ({}) {} -> {} ({} assets)".format(mode, name, dest, len(paths)))
+                return True
+        except Exception as exc:
+            tag = "Interchange" if use_override else "Default"
+            log_warn("{} import failed for {}: {}".format(tag, name, exc))
+
+    # Last resort: scripted InterchangeManager directly
     try:
-        if _import_interchange(src, dest, skeletal):
-            log_info("Imported (Interchange) {} -> {}".format(os.path.basename(src), dest))
+        mgr = unreal.InterchangeManager.get_interchange_manager_scripted()
+        source = unreal.InterchangeManager.create_source_data(src)
+        params = unreal.ImportAssetParameters()
+        try_set_prop(params, "is_automated", True)
+        try_set_prop(params, "replace_existing", True)
+        if mgr.import_asset(dest, source, params):
+            log_info("Imported (InterchangeManager) {} -> {}".format(name, dest))
             return True
     except Exception as exc:
-        log_warn("Interchange failed for {}: {}".format(os.path.basename(src), exc))
-    try:
-        if _import_legacy(src, dest):
-            log_info("Imported (AssetImportTask) {} -> {}".format(os.path.basename(src), dest))
-            return True
-    except Exception as exc:
-        log_warn("AssetImportTask failed for {}: {}".format(os.path.basename(src), exc))
+        log_warn("InterchangeManager failed for {}: {}".format(name, exc))
+
     log_warn("Import FAILED: {}".format(src))
     return False
 
 
+def _ensure_expected_asset_name(dest_folder, expected_stem, asset_cls):
+    """If the importer created a single mesh under a node name instead of expected_stem, rename it."""
+    exact = "{}/{}".format(dest_folder, expected_stem)
+    if EAL.does_asset_exist(exact):
+        return load_asset(exact)
+
+    try:
+        assets = EAL.list_assets(dest_folder, recursive=True, include_folder=False)
+    except Exception:
+        return None
+
+    candidates = []
+    for path in sorted(assets):
+        obj = EAL.load_asset(path)
+        if isinstance(obj, asset_cls):
+            candidates.append((path, obj))
+
+    if len(candidates) == 1:
+        old_path, obj = candidates[0]
+        try:
+            if EAL.rename_asset(old_path, exact):
+                log_info("Renamed {} -> {}".format(old_path, exact))
+                return load_asset(exact)
+        except Exception as exc:
+            log_warn("Could not rename {} -> {}: {}".format(old_path, exact, exc))
+        return obj
+    return None
+
+
 def import_all():
-    for sub, files, skeletal in MESH_IMPORTS:
-        dest = "{}/{}".format(GAME_ROOT, sub)
+    # Clean old colliding assets before re-importing
+    for folder in (WORLD_DIR, DEF_DIR, WEAP_DIR, ZOMBIE_DIR):
+        clean_stale_folder(folder)
+
+    for sub, dest, files in STATIC_IMPORTS:
         ensure_dir(dest)
         for name in files:
-            import_file(os.path.join(RAW_ROOT, sub, name), dest, skeletal)
+            import_file(os.path.join(RAW_ROOT, sub, name), dest, skeletal=False)
+
+    ensure_dir(ZOMBIE_DIR)
+    for name, dest in ZOMBIE_IMPORTS:
+        clean_stale_folder(dest)
+        ensure_dir(dest)
+        if import_file(os.path.join(RAW_ROOT, "Zombies", name), dest, skeletal=True):
+            stem = os.path.splitext(name)[0]
+            _ensure_expected_asset_name(dest, stem, unreal.SkeletalMesh)
 
     ensure_dir(TEX_DIR)
     for name, srgb in TEXTURE_IMPORTS.items():
-        if not import_file(os.path.join(RAW_ROOT, "Textures", name), TEX_DIR):
+        if not import_file(os.path.join(RAW_ROOT, "Textures", name), TEX_DIR, skeletal=False):
             continue
         path = "{}/{}".format(TEX_DIR, os.path.splitext(name)[0])
         tex = load_asset(path)
@@ -209,14 +304,31 @@ def import_all():
             try_set_prop(tex, "srgb", srgb)
             EAL.save_asset(path)
 
+    log_import_summary()
+
+
+def log_import_summary():
+    for label, folder in (("World", WORLD_DIR), ("Defenses", DEF_DIR), ("Weapons", WEAP_DIR),
+                          ("Zombies", ZOMBIE_DIR), ("Textures", TEX_DIR)):
+        sm = sk = an = tx = 0
+        try:
+            for ap in EAL.list_assets(folder, recursive=True, include_folder=False):
+                obj = EAL.load_asset(ap)
+                if isinstance(obj, unreal.StaticMesh):
+                    sm += 1
+                elif isinstance(obj, unreal.SkeletalMesh):
+                    sk += 1
+                elif isinstance(obj, unreal.AnimSequence):
+                    an += 1
+                elif isinstance(obj, unreal.Texture):
+                    tx += 1
+        except Exception:
+            pass
+        log_info("[IMPORT SUMMARY] {:8s}: Static={} Skeletal={} Anim={} Texture={}".format(label, sm, sk, an, tx))
+
 
 def find_static_meshes(folder_path, base_name):
-    """Resolve the StaticMesh(es) an imported glTF produced.
-
-    Checks, in order: the exact asset <folder>/<base_name>, a subfolder
-    <folder>/<base_name>/, then any StaticMesh in <folder> whose name starts
-    with base_name - so single-mesh and multi-mesh imports both resolve.
-    """
+    """Resolve the StaticMesh(es) an imported glTF produced."""
     exact = "{}/{}".format(folder_path, base_name)
     mesh = load_asset(exact)
     if isinstance(mesh, unreal.StaticMesh):
@@ -226,7 +338,7 @@ def find_static_meshes(folder_path, base_name):
         found = []
         for asset_path in sorted(EAL.list_assets(directory, recursive=recursive, include_folder=False)):
             asset_name = asset_path.split("/")[-1].split(".")[0]
-            if not asset_name.lower().startswith(prefix.lower()):
+            if prefix and prefix.lower() not in asset_name.lower():
                 continue
             asset = EAL.load_asset(asset_path)
             if isinstance(asset, unreal.StaticMesh):
@@ -238,7 +350,7 @@ def find_static_meshes(folder_path, base_name):
             found = meshes_in(exact + "/", True)
             if found:
                 return found
-        return meshes_in(folder_path, False, base_name)
+        return meshes_in(folder_path, True, base_name)
     except Exception as exc:
         log_warn("find_static_meshes({}, {}) failed: {}".format(folder_path, base_name, exc))
         return []
@@ -255,7 +367,7 @@ def create_or_load_material(name):
     if isinstance(existing, unreal.Material):
         MEL.delete_all_material_expressions(existing)
         return existing
-    if existing is not None:  # wrong type (e.g. an old material instance)
+    if existing is not None:
         EAL.delete_asset(path)
     return unreal.AssetToolsHelpers.get_asset_tools().create_asset(
         name, MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
@@ -311,10 +423,10 @@ def constant(mat, value):
 
 
 def texture_rgb(mat, tex_name, tile=1.0, tile_param=None, fallback=(0.2, 0.2, 0.2)):
-    """Tiled RGB sample of /Game/Deadfall/Textures/<tex_name> (flat colour if missing)."""
+    """Tiled RGB sample of /Game/Deadfall/Textures/<tex_name> (flat color if missing)."""
     tex = load_asset("{}/{}".format(TEX_DIR, tex_name))
     if not isinstance(tex, unreal.Texture):
-        log_warn("Texture '{}' missing; {} uses a flat colour".format(tex_name, mat.get_name()))
+        log_warn("Texture '{}' missing; {} uses a flat color".format(tex_name, mat.get_name()))
         return expr(mat, "Constant3Vector", constant=color(*fallback))
     sample = expr(mat, "TextureSample", texture=tex)
     if tile_param:
@@ -327,29 +439,33 @@ def texture_rgb(mat, tex_name, tile=1.0, tile_param=None, fallback=(0.2, 0.2, 0.
 
 def build_wet_asphalt():
     mat = create_or_load_material("M_WetAsphalt_Lumen")
-    asphalt = texture_rgb(mat, "asphalt", 20.0, "TileScale", fallback=(0.05, 0.05, 0.055))
+    asphalt = texture_rgb(mat, "asphalt", 20.0, "TileScale", fallback=(0.06, 0.06, 0.065))
 
-    # World-space puddle mask: clamp((noise - (1 - PuddleCoverage)) * 4), so a
-    # higher PuddleCoverage means more standing water.
-    noise = expr(mat, "Noise", scale=0.0022, levels=4, output_min=0.0, output_max=1.0)
-    connect(expr(mat, "WorldPosition"), noise, "Position")
-    threshold = expr(mat, "OneMinus")
-    connect(scalar_param(mat, "PuddleCoverage", 0.48), threshold, "")
-    mask = expr(mat, "Clamp", min_default=0.0, max_default=1.0)
-    connect(binop(mat, "Multiply", binop(mat, "Subtract", noise, threshold), 4.0), mask, "")
+    # World-space puddle mask: clamp((noise - (1 - PuddleCoverage)) * 4)
+    try:
+        noise = expr(mat, "Noise", scale=0.0022, levels=3, output_min=0.0, output_max=1.0)
+        connect(expr(mat, "WorldPosition"), noise, "Position")
+        threshold = expr(mat, "OneMinus")
+        connect(scalar_param(mat, "PuddleCoverage", 0.42), threshold, "")
+        mask = expr(mat, "Clamp", min_default=0.0, max_default=1.0)
+        connect(binop(mat, "Multiply", binop(mat, "Subtract", noise, threshold), 4.0), mask, "")
 
-    # Porosity darkening: wet asphalt absorbs more light.
-    base = expr(mat, "LinearInterpolate")
-    connect(asphalt, base, "A")
-    connect(binop(mat, "Multiply", asphalt, 0.42), base, "B")
-    connect(mask, base, "Alpha")
-    to_property(base, "MP_BASE_COLOR")
+        base = expr(mat, "LinearInterpolate")
+        connect(asphalt, base, "A")
+        connect(binop(mat, "Multiply", asphalt, 0.45), base, "B")
+        connect(mask, base, "Alpha")
+        to_property(base, "MP_BASE_COLOR")
 
-    # Dry 0.58 -> mirror-wet 0.04 for sharp Lumen reflections in puddles.
-    rough = expr(mat, "LinearInterpolate", const_a=0.58, const_b=0.04)
-    connect(mask, rough, "Alpha")
-    to_property(rough, "MP_ROUGHNESS")
-    to_property(constant(mat, 0.65), "MP_SPECULAR")
+        rough = expr(mat, "LinearInterpolate", const_a=0.62, const_b=0.08)
+        connect(mask, rough, "Alpha")
+        to_property(rough, "MP_ROUGHNESS")
+    except Exception as exc:
+        log_warn("Wet asphalt noise graph fallback: {}".format(exc))
+        MEL.delete_all_material_expressions(mat)
+        to_property(texture_rgb(mat, "asphalt", 20.0, fallback=(0.06, 0.06, 0.065)), "MP_BASE_COLOR")
+        to_property(constant(mat, 0.28), "MP_ROUGHNESS")
+
+    to_property(constant(mat, 0.55), "MP_SPECULAR")
     finish_material(mat)
     return mat
 
@@ -363,10 +479,9 @@ def build_hologram(name, rgba):
 
     tint = vector_param(mat, "Color", color(*rgba))
     opacity = scalar_param(mat, "Opacity", 0.45)
-    boost = scalar_param(mat, "EmissiveBoost", 3.5)
+    boost = scalar_param(mat, "EmissiveBoost", 2.5)
     fresnel = expr(mat, "Fresnel", exponent=2.2, base_reflect_fraction=0.25)
 
-    # Scanlines: sin(worldZ * 0.08 + time * 2) remapped from -1..1 to 0.78..1.0.
     world_z = expr(mat, "ComponentMask", r=False, g=False, b=True, a=False)
     connect(expr(mat, "WorldPosition"), world_z, "")
     phase = binop(mat, "Add", binop(mat, "Multiply", world_z, 0.08),
@@ -375,12 +490,10 @@ def build_hologram(name, rgba):
     connect(phase, sine, "")
     scanline = binop(mat, "Add", binop(mat, "Multiply", sine, 0.11), 0.89)
 
-    # Emissive = Color * EmissiveBoost * scanline * (0.4 + 0.6 * fresnel)
     rim = binop(mat, "Add", binop(mat, "Multiply", fresnel, 0.6), 0.4)
     glow = binop(mat, "Multiply", binop(mat, "Multiply", tint, boost), scanline)
     to_property(binop(mat, "Multiply", glow, rim), "MP_EMISSIVE_COLOR")
 
-    # Opacity = Opacity * (0.35 + 0.65 * fresnel)
     alpha_rim = binop(mat, "Add", binop(mat, "Multiply", fresnel, 0.65), 0.35)
     to_property(binop(mat, "Multiply", opacity, alpha_rim), "MP_OPACITY")
     finish_material(mat)
@@ -406,7 +519,7 @@ def build_hologram_instance(name, parent, rgba):
         log_info("Material instance ready: {}".format(name))
         return mic
     except Exception as exc:
-        log_warn("MIC {} failed ({}); building a standalone material".format(name, exc))
+        log_warn("MIC {} failed ({}); building standalone material".format(name, exc))
         return build_hologram(name, rgba)
 
 
@@ -414,15 +527,18 @@ def build_emissive_glow():
     mat = create_or_load_material("M_Emissive_Glow")
     try_set_prop(mat, "shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
     tint = vector_param(mat, "Color", color(0.2, 0.85, 1.0))
-    to_property(binop(mat, "Multiply", tint, scalar_param(mat, "Intensity", 6.0)), "MP_EMISSIVE_COLOR")
+    to_property(binop(mat, "Multiply", tint, scalar_param(mat, "Intensity", 4.0)), "MP_EMISSIVE_COLOR")
     finish_material(mat)
     return mat
 
 
-def build_surface(name, tex_name, tile, roughness, metallic=None, fallback=(0.3, 0.3, 0.3)):
-    """Simple opaque PBR surface: tiled base colour + constant roughness/metallic."""
+def build_surface(name, tex_name, tile, roughness, metallic=None, tint=None, fallback=(0.3, 0.3, 0.3)):
+    """Simple opaque PBR surface: tiled base color + optional tint + constant roughness/metallic."""
     mat = create_or_load_material(name)
-    to_property(texture_rgb(mat, tex_name, tile, fallback=fallback), "MP_BASE_COLOR")
+    rgb = texture_rgb(mat, tex_name, tile, fallback=fallback)
+    if tint is not None:
+        rgb = binop(mat, "Multiply", rgb, expr(mat, "Constant3Vector", constant=color(*tint)))
+    to_property(rgb, "MP_BASE_COLOR")
     to_property(constant(mat, roughness), "MP_ROUGHNESS")
     if metallic is not None:
         to_property(constant(mat, metallic), "MP_METALLIC")
@@ -437,7 +553,11 @@ def build_materials():
         ("asphalt", build_wet_asphalt),
         ("holo_cyan", lambda: build_hologram("M_Hologram_Cyan", (0.22, 0.85, 1.0, 1.0))),
         ("glow", build_emissive_glow),
-        ("concrete", lambda: build_surface("M_Concrete_Wall", "concrete", 6.0, 0.85)),
+        ("concrete", lambda: build_surface("M_Concrete_Wall", "concrete", 6.0, 0.86, tint=(0.82, 0.81, 0.79))),
+        ("overpass", lambda: build_surface("M_Shell_Overpass", "concrete", 1.0, 0.84, tint=(0.64, 0.66, 0.70))),
+        ("sidewalk", lambda: build_surface("M_Shell_Sidewalk", "concrete", 1.0, 0.80, tint=(0.74, 0.74, 0.72))),
+        ("brick", lambda: build_surface("M_Shell_Brick", "brick", 1.0, 0.90, tint=(0.88, 0.82, 0.78))),
+        ("recess", lambda: build_surface("M_Shell_Recess", "concrete", 1.0, 0.92, tint=(0.18, 0.20, 0.24))),
         ("powercore", lambda: build_surface("M_PowerCore_Fallback", "gunmetal", 1.0, 0.32,
                                             metallic=0.85, fallback=(0.12, 0.13, 0.14))),
     ]
@@ -458,11 +578,53 @@ def build_materials():
     return mats
 
 
+def apply_shell_material_overrides(mesh, mats):
+    """Guarantee every slot on sector07_shell uses our crisp Lumen PBR / emissive materials."""
+    if not mesh:
+        return
+    glow_parent = mats.get("glow")
+    slot_map = {
+        "mat_overpass": mats.get("overpass"),
+        "mat_concrete": mats.get("concrete"),
+        "mat_brick": mats.get("brick"),
+        "mat_sidewalk": mats.get("sidewalk"),
+        "mat_recess": mats.get("recess"),
+    }
+    neon_defs = {
+        "mat_neon_amber": ("M_Neon_Amber", (1.0, 0.55, 0.12, 1.0), 4.5),
+        "mat_neon_red":   ("M_Neon_Red",   (1.0, 0.08, 0.05, 1.0), 5.0),
+        "mat_neon_cyan":  ("M_Neon_Cyan",  (0.08, 0.85, 0.95, 1.0), 4.5),
+    }
+    if glow_parent:
+        for slot_name, (mic_name, rgba, intensity) in neon_defs.items():
+            mic = build_hologram_instance(mic_name, glow_parent, rgba)
+            try:
+                MEL.set_material_instance_scalar_parameter_value(mic, "Intensity", intensity)
+                MEL.update_material_instance(mic)
+                EAL.save_asset("{}/{}".format(MAT_DIR, mic_name))
+            except Exception:
+                pass
+            slot_map[slot_name] = mic
+
+    static_mats = try_get_prop(mesh, "static_materials") or []
+    for idx, sm in enumerate(static_mats):
+        sname = str(try_get_prop(sm, "material_slot_name") or "").lower()
+        for key, mat in slot_map.items():
+            if mat and key in sname:
+                try:
+                    mesh.set_material(idx, mat)
+                    log_info("Shell slot {} '{}' -> {}".format(idx, sname, mat.get_name()))
+                except Exception:
+                    pass
+                break
+    EAL.save_asset(mesh.get_path_name().split(".")[0])
+
+
 # --------------------------------------------------------------------------
 # 4. Level: /Game/Deadfall/Maps/Sector07_Main
 # --------------------------------------------------------------------------
 
-# Verbatim from DeadfallTypes.h::GetPadSpecs(): (PadIndex, PadLabel, location, MeshYawOffset)
+# Verbatim from DeadfallTypes.h::GetPadSpecs(): (PadIndex, PadLabel, location, yaw)
 PAD_SPECS = [
     (0, "CORE WEST",       (-1200, -550, 0), -14.0),
     (1, "CORE EAST",       (-1200,  550, 0),  14.0),
@@ -474,10 +636,10 @@ PAD_SPECS = [
     (7, "VIADUCT FORWARD", ( 1600,    0, 0),   0.0),
 ]
 
-# (mesh base name, label, location cm, yaw) - armory matches DeadfallConfig::ArmoryLocation
+# (mesh base name, label, location cm, yaw)
 HERO_PROPS = [
-    ("sector07_shell",      "Sector07_Shell",   (0, 0, 0),           0.0),
-    ("hero_traffic_gantry", "Hero_Gantry",      (250, 0, 0),         0.0),
+    ("sector07_shell",      "Sector07_Shell",   (0, 0, 0),          90.0),
+    ("hero_traffic_gantry", "Hero_Gantry",      (250, 0, 0),        90.0),
     ("hero_police_cruiser", "Hero_Cruiser",     (950, -850, 0),     15.0),
     ("hero_mrap_convoy",    "Hero_MRAP",        (1400, 1150, 0),   -22.0),
     ("hero_burnt_sedan",    "Hero_BurntSedan1", (-1250, -1400, 0),  38.0),
@@ -487,7 +649,6 @@ HERO_PROPS = [
 
 
 def rotator(pitch=0.0, yaw=0.0, roll=0.0):
-    # Keyword args on purpose: unreal.Rotator's positional order is (roll, pitch, yaw).
     return unreal.Rotator(roll=roll, pitch=pitch, yaw=yaw)
 
 
@@ -496,7 +657,6 @@ def look_at(src, dst):
 
 
 def spawn(source, loc, rot=None, label=None):
-    """Spawn from an actor class or an asset (StaticMesh -> StaticMeshActor)."""
     location = unreal.Vector(*loc)
     rot = rot or rotator()
     from_class = isinstance(source, unreal.Class) or isinstance(source, type)
@@ -521,11 +681,9 @@ def load_game_class(path):
 
 
 def open_fresh_level():
-    """Open an empty Sector07_Main: wipe it if it exists, otherwise create it."""
     ensure_dir(GAME_ROOT + "/Maps")
     level_sub = get_level_subsystem()
     if EAL.does_asset_exist(MAP_PATH) and level_sub and level_sub.load_level(MAP_PATH):
-        # Rebuild in place - a loaded map cannot be deleted/overwritten by new_level.
         actor_sub = get_actor_subsystem()
         actors = (actor_sub.get_all_level_actors() if actor_sub
                   else unreal.EditorLevelLibrary.get_all_level_actors())
@@ -552,7 +710,6 @@ def open_fresh_level():
 
 
 def spawn_box(label, loc, scale, material):
-    """Scaled engine cube (100 cm) with blocking collision."""
     cube = EAL.load_asset("/Engine/BasicShapes/Cube")
     actor = spawn(cube, loc, label=label)
     if not actor:
@@ -566,10 +723,10 @@ def spawn_box(label, loc, scale, material):
 
 
 def build_geometry(mats):
-    # 80 m x 80 m deck: 20 cm thick cube centred at Z=-10 so the top sits at Z=0.
+    # 80 m x 80 m wet asphalt deck (top flush at Z=0)
     spawn_box("Deck_WetAsphalt", (0, 0, -10), (80.0, 80.0, 0.2), mats.get("asphalt"))
 
-    # Perimeter walls: 450 cm tall, 80 cm thick, at X/Y = +-4000.
+    # Perimeter containment walls (450 cm tall, 80 cm thick)
     concrete = mats.get("concrete")
     for sign, side in ((1, "Pos"), (-1, "Neg")):
         spawn_box("Wall_X" + side, (sign * 4000, 0, 225), (0.8, 80.8, 4.5), concrete)
@@ -582,7 +739,8 @@ def build_geometry(mats):
             log_warn("No static mesh found for '{}'; prop skipped".format(base_name))
             continue
         for index, mesh in enumerate(meshes):
-            # Per-poly collision so the player/AI collide with the real hull shape.
+            if base_name == "sector07_shell":
+                apply_shell_material_overrides(mesh, mats)
             body = try_get_prop(mesh, "body_setup")
             if body and complex_flag is not None:
                 try_set_prop(body, "collision_trace_flag", complex_flag)
@@ -590,10 +748,10 @@ def build_geometry(mats):
             actor = spawn(mesh, loc, rotator(yaw=yaw), label + suffix)
             if actor:
                 actor.static_mesh_component.set_collision_profile_name("BlockAll")
+                log_info("Placed {} at {} yaw={}".format(label + suffix, loc, yaw))
 
 
 def set_first(obj, names, values):
-    """Try every name/value combination until one sticks."""
     for name in names:
         for value in values:
             if try_set_prop(obj, name, value):
@@ -612,7 +770,8 @@ def build_gameplay():
     pad_cls = load_game_class("/Script/Deadfall.DeadfallBuildPad")
     if pad_cls:
         for index, pad_label, loc, yaw in PAD_SPECS:
-            pad = spawn(pad_cls, loc, rotator(yaw=yaw), label="BuildPad_{}_{}".format(index, pad_label.replace(" ", "")))
+            pad = spawn(pad_cls, loc, rotator(yaw=yaw),
+                        label="BuildPad_{}_{}".format(index, pad_label.replace(" ", "")))
             if not pad:
                 continue
             set_first(pad, ("pad_index", "PadIndex"), (index,))
@@ -622,21 +781,23 @@ def build_gameplay():
     else:
         log_warn("DeadfallBuildPad class not found (is the C++ module compiled?)")
 
-    # Matches DeadfallConfig::PlayerSpawn.
     spawn(unreal.PlayerStart, (-2450, 0, 110), rotator(yaw=0.0), "PlayerStart")
 
-    # Default brush is a 200 cm cube -> 84 m x 84 m x 12 m.
     nav = spawn(unreal.NavMeshBoundsVolume, (200, 0, 200), label="NavMeshBounds")
     if nav:
         nav.set_actor_scale3d(unreal.Vector(42.0, 42.0, 6.0))
 
 
-def spawn_light(cls, label, loc, rot, rgb, intensity, **props):
-    """Spawn a movable light and configure its component."""
+def spawn_light(cls, label, loc, rot, rgb, intensity, units="CANDELAS", **props):
     actor = spawn(cls, loc, rot, label)
+    if not actor:
+        return None
     comp = actor.root_component
     comp.set_mobility(unreal.ComponentMobility.MOVABLE)
     comp.set_light_color(color(*rgb))
+    unit_enum = enum_value("LightUnits", units)
+    if unit_enum is not None:
+        try_set_prop(comp, "intensity_units", unit_enum)
     try_set_prop(comp, "intensity", intensity)
     for key, value in props.items():
         try_set_prop(comp, key, value)
@@ -650,14 +811,16 @@ def build_post_process():
     values = {
         "dynamic_global_illumination_method": enum_value("DynamicGlobalIlluminationMethod", "LUMEN"),
         "reflection_method": enum_value("ReflectionMethod", "LUMEN"),
-        "lumen_scene_lighting_quality": 2.0,
+        "lumen_scene_lighting_quality": 1.5,
         "lumen_reflection_quality": 1.5,
-        "bloom_intensity": 0.55,
-        "vignette_intensity": 0.32,
-        "auto_exposure_min_brightness": -0.8,
-        "auto_exposure_max_brightness": 1.8,
-        "color_saturation": unreal.Vector4(1.08, 1.08, 1.08, 1.0),
-        "color_contrast": unreal.Vector4(1.06, 1.06, 1.06, 1.0),
+        "bloom_intensity": 0.28,
+        "vignette_intensity": 0.28,
+        "auto_exposure_method": enum_value("AutoExposureMethod", "AEM_HISTOGRAM"),
+        "auto_exposure_min_brightness": 0.0,
+        "auto_exposure_max_brightness": 2.0,
+        "auto_exposure_bias": 0.25,
+        "color_saturation": unreal.Vector4(1.06, 1.06, 1.06, 1.0),
+        "color_contrast": unreal.Vector4(1.05, 1.05, 1.05, 1.0),
     }
     for name, value in values.items():
         if value is None or not try_set_prop(settings, name, value):
@@ -668,17 +831,16 @@ def build_post_process():
 
 
 def build_lighting():
-    # Low amber dusk sun (pitch -14, yaw -32).
-    spawn_light(unreal.DirectionalLight, "Sun_Dusk", (0, 0, 2000), rotator(pitch=-14.0, yaw=-32.0),
-                (1.0, 0.72, 0.50), 4.2, atmosphere_sun_light=True,
-                volumetric_scattering_intensity=2.4)
+    # Low warm amber dusk sun (physically calibrated for UE5 Lumen + EV100 auto-exposure).
+    spawn_light(unreal.DirectionalLight, "Sun_Dusk", (0, 0, 2000), rotator(pitch=-12.0, yaw=-35.0),
+                (1.0, 0.72, 0.48), 3.8, units="LUX", atmosphere_sun_light=True,
+                volumetric_scattering_intensity=1.2, cast_shadows=True)
 
-    # Real-time captured sky; the HDRI cubemap is kept as the specified-cubemap fallback.
     sky = spawn(unreal.SkyLight, (0, 0, 1500), label="SkyLight")
     sky_comp = sky.root_component
     sky_comp.set_mobility(unreal.ComponentMobility.MOVABLE)
-    sky_comp.set_light_color(color(0.76, 0.84, 1.0))
-    try_set_prop(sky_comp, "intensity", 1.35)
+    sky_comp.set_light_color(color(0.76, 0.85, 1.0))
+    try_set_prop(sky_comp, "intensity", 1.15)
     try_set_prop(sky_comp, "lower_hemisphere_is_black", False)
     if not try_set_prop(sky_comp, "real_time_capture", True):
         hdri = load_asset(TEX_DIR + "/approaching_storm_2k")
@@ -693,44 +855,51 @@ def build_lighting():
     except Exception as exc:
         log_warn("VolumetricCloud unavailable: {}".format(exc))
 
+    # Subtle dusk haze (NOT thick glowing fog).
     fog = spawn(unreal.ExponentialHeightFog, (0, 0, 150), label="HeightFog").root_component
-    slate_blue = color(0.16, 0.22, 0.34)
-    for name, value in (("fog_density", 0.012), ("fog_height_falloff", 0.25),
+    slate_blue = color(0.06, 0.09, 0.16)
+    for name, value in (("fog_density", 0.004), ("fog_height_falloff", 0.35),
                         ("volumetric_fog", True),
-                        ("volumetric_fog_scattering_distribution", 0.45),
-                        ("volumetric_fog_distance", 12000.0)):
+                        ("volumetric_fog_scattering_distribution", 0.35),
+                        ("volumetric_fog_distance", 9000.0)):
         try_set_prop(fog, name, value)
-    # Property was renamed across engine versions.
     if not try_set_prop(fog, "fog_inscattering_luminance", slate_blue):
         try_set_prop(fog, "fog_inscattering_color", slate_blue)
 
     build_post_process()
 
-    # Six sodium-vapour streetlamps down both flanks, tilted in toward the boulevard.
+    # Six warm sodium-vapor streetlamps (realistic 1400 cd - no blinding blowout!).
     for x in (-1600, 0, 1600):
         for sign, side in ((-1, "W"), (1, "E")):
             pos = (x, sign * 1350, 680)
             spawn_light(unreal.SpotLight, "Streetlamp_{}_{}".format(side, x), pos,
-                        look_at(pos, (x, sign * 800, 0)), (1.0, 0.62, 0.24), 90000.0,
-                        attenuation_radius=2400.0, outer_cone_angle=62.0, inner_cone_angle=38.0)
+                        look_at(pos, (x, sign * 800, 0)), (1.0, 0.64, 0.28), 1400.0,
+                        units="CANDELAS", attenuation_radius=1800.0,
+                        outer_cone_angle=62.0, inner_cone_angle=38.0,
+                        source_radius=18.0, soft_source_radius=35.0,
+                        volumetric_scattering_intensity=1.0)
 
-    # Two quarantine searchlights on the gantry cutting through the volumetric fog.
+    # Two cool quarantine searchlights on the gantry (calibrated 4200 cd).
     for index, (pos, target) in enumerate((((250, -520, 760), (-900, 0, 60)),
                                            ((250, 520, 760), (1200, 0, 60)))):
         spawn_light(unreal.SpotLight, "Searchlight_{}".format(index + 1), pos, look_at(pos, target),
-                    (0.72, 0.88, 1.0), 220000.0, volumetric_scattering_intensity=4.5,
-                    attenuation_radius=4500.0, outer_cone_angle=24.0, inner_cone_angle=14.0)
+                    (0.76, 0.88, 1.0), 4200.0, units="CANDELAS",
+                    volumetric_scattering_intensity=1.5, attenuation_radius=3400.0,
+                    outer_cone_angle=26.0, inner_cone_angle=14.0,
+                    source_radius=16.0, soft_source_radius=32.0)
 
-    # Practical hero lights: (label, location, colour, intensity, radius)
+    # Practical hero accent lights (balanced candelas for clean wet-asphalt reflections).
     practicals = [
-        ("Cruiser_Red",   (950, -850, 210),    (1.0, 0.05, 0.05), 9000.0,  900.0),
-        ("Cruiser_Blue",  (950, -790, 210),    (0.08, 0.2, 1.0),  9000.0,  900.0),
-        ("SedanFire_1",   (-1250, -1400, 120), (1.0, 0.42, 0.08), 14000.0, 1100.0),
-        ("SedanFire_2",   (-1600, 1550, 120),  (1.0, 0.42, 0.08), 14000.0, 1100.0),
-        ("Armory_Emerald", (-250, 1340, 220),  (0.1, 1.0, 0.45),  8000.0,  900.0),
+        ("Cruiser_Red",    (950, -850, 210),    (1.0, 0.06, 0.05), 280.0, 650.0),
+        ("Cruiser_Blue",   (950, -790, 210),    (0.08, 0.25, 1.0), 280.0, 650.0),
+        ("SedanFire_1",    (-1250, -1400, 130), (1.0, 0.42, 0.08), 580.0, 750.0),
+        ("SedanFire_2",    (-1600, 1550, 130),  (1.0, 0.42, 0.08), 580.0, 750.0),
+        ("Armory_Emerald", (-250, 1340, 220),   (0.12, 1.0, 0.45), 380.0, 700.0),
     ]
     for label, pos, rgb, intensity, radius in practicals:
-        spawn_light(unreal.PointLight, label, pos, None, rgb, intensity, attenuation_radius=radius)
+        spawn_light(unreal.PointLight, label, pos, None, rgb, intensity,
+                    units="CANDELAS", attenuation_radius=radius,
+                    source_radius=16.0, soft_source_radius=32.0)
 
 
 def build_level(mats):

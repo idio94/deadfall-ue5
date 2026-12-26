@@ -56,14 +56,14 @@ namespace DeadfallDefensePrivate
 
 	// Light (candelas).
 	const float LightDecaySpeed = 16.f;
-	const float LightRadiusCm = 1500.f;
-	const float SentryFlashCd = 2500.f;
-	const float FlamerFlashCd = 5000.f;
-	const float TeslaFlashCd = 7000.f;
-	const float BarricadeFlashCd = 3500.f;
-	const float BuildFlashCd = 3000.f;
-	const float UpgradeFlashCd = 6000.f;
-	const float ExplosionFlashCd = 30000.f;
+	const float LightRadiusCm = 1100.f;
+	const float SentryFlashCd = 260.f;
+	const float FlamerFlashCd = 520.f;
+	const float TeslaFlashCd = 780.f;
+	const float BarricadeFlashCd = 380.f;
+	const float BuildFlashCd = 320.f;
+	const float UpgradeFlashCd = 600.f;
+	const float ExplosionFlashCd = 3200.f;
 	const float ExplosionFlashSeconds = 0.35f;
 
 	const FLinearColor SentryMuzzleColor(0.6f, 1.f, 0.35f);

@@ -29,8 +29,8 @@ namespace DeadfallPowerCorePrivate
 	constexpr float AmberHpRatio = 0.55f;
 	constexpr float CrimsonHpRatio = 0.30f;
 
-	constexpr float CoreLightIntensity = 6000.f; // candelas
-	constexpr float CoreLightRadius = 1800.f;
+	constexpr float CoreLightIntensity = 750.f; // candelas
+	constexpr float CoreLightRadius = 1500.f;
 	constexpr float DestroyedLightScale = 0.08f;
 
 	/** Rotor speed at 100% HP, in degrees per second. */

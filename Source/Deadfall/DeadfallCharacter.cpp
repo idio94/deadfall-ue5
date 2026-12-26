@@ -82,8 +82,8 @@ namespace DeadfallCharacterPrivate
 
 	// ---- Weapons ----------------------------------------------------------
 	const float MuzzleFlashSeconds = 0.06f;
-	const float MuzzleFlashCd = 3200.f;
-	const float MuzzleLightRadiusCm = 1500.f;
+	const float MuzzleFlashCd = 360.f;
+	const float MuzzleLightRadiusCm = 900.f;
 	const float EquipSeconds = 0.28f;
 	const float SemiBufferSeconds = 0.18f;
 	const float BloomRecoveryDegPerSec = 5.f;
@@ -110,8 +110,8 @@ namespace DeadfallCharacterPrivate
 	const float FragFriction = 0.7f;
 	const float FragGravity = 980.f;
 	const float FragVisualScale = 0.11f;
-	const float BlastFlashCd = 45000.f;
-	const float BlastFlashRadiusCm = 3200.f;
+	const float BlastFlashCd = 4200.f;
+	const float BlastFlashRadiusCm = 2200.f;
 	const float BlastFlashSeconds = 0.4f;
 
 	const FLinearColor BlastColor(1.f, 0.5f, 0.12f);
